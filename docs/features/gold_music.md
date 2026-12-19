@@ -10,6 +10,23 @@ marooned and end-game tunes headless, Apple Spatial Audio with the capture.
 mp3s, one file per tune, in `GoldMusicDir`) in place of the 2004 music cues it stands in for. A tune whose file is missing
 keeps the 2004 cue, so an empty or missing folder is the 2004 game. Options, Audio Settings, "Soundtrack": 2004 / Gold.
 
+## From MIDI: rendered in game
+
+Each tune is looked up as `<name>.mp3`, `.ogg`, `.wav` in `GoldMusicDir`, then in the render cache. When none exists
+but the folder has `<name>.mid` / `<name>.MID` (the Win16 MIDI files, e.g. from vgmpf) or the DOS game's
+`RSOUND.PIR` (Roland arrangement; `ASOUND.PIR`, AdLib, as fallback), the game renders it once to
+`<save folder>/GoldMusicCache/<name>.wav` (16-bit stereo 44.1 kHz, ~280 MB for all 24):
+
+- when Gold is on at start-up or switched on in Options (`GoldMusicStartTitleMusic`): TITLE first and at once
+  (~0.3 s), the rest on a worker thread (~1.3 s); a slot short of tracks takes each file as it lands;
+- synth: TinySoundFont (`third_party/tinysoundfont`, MIT) with `pirates64_assets/gm_subset.sf2` (GeneralUser GS 1.471
+  cut to the 22 presets the songs use); a `gm_subset.sf2` in `GoldMusicDir` takes its place;
+- drivers: pir2mid (`third_party/pir2mid`, BSD 2-clause; format in `fileformat.txt`) turns the driver's bytecode into MIDI in
+  memory;
+- level: every tune to −18 dBFS RMS, peaks capped at −1 dBFS (the MIDI files' own levels differ by 20 dB);
+- TinySoundFont has no reverb, so these are drier than a fluidsynth render. Files you render yourself (mp3/ogg/wav)
+  always win over the cache; delete `GoldMusicCache` to render again. `tools/goldmusic/README.md` has the steps.
+
 ## Keys
 
 | Key | Default | Meaning |

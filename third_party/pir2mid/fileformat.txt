@@ -1,0 +1,516 @@
+
+          ____ _           _              _     ____       _     _
+         |  _ (_)_ __ __ _| |_ ___  ___  | |   / ___| ___ | | __| |
+         | |_) | | '__/ _` | __/ _ \/ __| | |  | |  _ / _ \| |/ _` |
+         |  __/| | | | (_| | ||  __/\__ \ |_|  | |_| | (_) | | (_| |
+         |_|   |_|_|  \__,_|\__\___||___/ (_)   \____|\___/|_|\__,_|
+
+             M U S I C   D R I V E R   F I L E   F O R M A T
+                  ( A S O U N D . P I R  /  R S O U N D . P I R )
+
+                        Version 1.1 -- December 2026
+
+         Authors: Adrian Boeing with the help of Claude and Deepseek
+
+===============================================================================
+ 0. CONTENTS
+===============================================================================
+
+   1. Introduction
+   2. The files
+   3. File layout and header
+   4. Finding the songs
+   5. Track bytecode: notes
+   6. Track bytecode: commands
+   7. Running a song (the small VM)
+   8. Timing, pitch and volume
+   9. Writing a MIDI file
+  10. A worked example
+  11. Appendix A: song list
+  12. Appendix B: AdLib vs Roland
+  13. Appendix C: instruments
+  14. Appendix D: unknowns
+
+===============================================================================
+ 1. INTRODUCTION
+===============================================================================
+
+ Pirates! Gold (MicroProse, 1993) keeps its music inside the sound drivers.
+ There are no .MID or .XMI files: every tune is compiled into the driver as a
+ compact BYTECODE, one stream per voice, one full copy per sound card.
+
+ A converter to Standard MIDI has two jobs:
+
+   1. MAP COMMANDS.  Most bytes translate directly: a note becomes a
+      note-on/note-off pair, an instrument byte becomes a program change,
+      a volume byte becomes controller 7, and so on (section 9).
+
+   2. RUN A SMALL VM.  The bytecode is stored in PROGRAM order, MIDI needs
+      PLAYBACK order.  Repeats, subroutine calls, jumps and a few song
+      variables (for second endings) mean the bytes must be executed, not
+      just read, to find out which note plays when.  The VM is tiny: per
+      voice a read pointer, two repeat counters and a return address, plus
+      a handful of variables shared by the song (section 7).
+
+ Numbers are hex unless they look like decimal.  A "word" is 16 bits,
+ little-endian.  "DS:xxxx" is an offset into the driver's data segment.
+
+===============================================================================
+ 2. THE FILES
+===============================================================================
+
+ The game files are on the CD (GOG: DATA.DAT, an ISO-9660 image) inside a
+ multi-volume PKZIP archive, PIRATES.001 ... PIRATES.006.  The music is in:
+
+     ASOUND.PIR    AdLib / Sound Blaster FM      id "Pirates Adl 06-08-93"
+     RSOUND.PIR    Roland MT-32 / LAPC-1         id "RLND Pirates 6-08-93"
+
+ The two hold different arrangements of the same songs.  The Roland one is
+ the fuller arrangement; the AdLib one is reduced to fit 9 FM voices and
+ adds echo voices (section 7.6).
+
+ Other drivers on the disc (PSOUND = Pro Audio Spectrum, ISOUND = PC
+ speaker) are not covered here.  PGJUKE.EXE, MicroProse's jukebox, is where
+ the song names and command numbers come from (Appendix A).
+
+===============================================================================
+ 3. FILE LAYOUT AND HEADER
+===============================================================================
+
+ Each .PIR is a DOS .EXE.  Skip the MZ header; what follows is the "image".
+
+     +---------------------------+  file offset 0
+     |  MZ header                |  word at 08h = header size in paragraphs
+     +---------------------------+  file offset = hdr_paras * 16
+     |  image: driver header     |  (= 200h in both files)
+     |         code              |
+     +---------------------------+  image + data_seg * 16
+     |  data segment ("DS")      |  song tracks live here
+     +---------------------------+  end of file
+
+   struct PirHeader {                   /* at image offset 0                */
+       uint8_t  pad[0x10];
+       char     id[0x18];               /* 10h "Pirates Adl 06-08-93" ...   */
+       uint16_t code_seg;               /* 28h 0000                         */
+       uint16_t data_seg;               /* 2Ah paragraphs from image start  */
+       uint16_t data_size;              /* 2Ch bytes                        */
+       uint16_t unknown[2];             /* 2Eh                              */
+       uint16_t entry[6];               /* 32h code entry points            */
+   };
+
+   uint8_t *image = file + 16 * le16(file + 0x08);
+   uint8_t *DS    = image + 16 * le16(image + 0x2A);
+
+                        ASOUND.PIR     RSOUND.PIR
+       data_seg         022Ch          02BEh
+       DS at image +    22C0h          2BE0h
+
+ Tell the two apart by the id string at image+10h.
+
+===============================================================================
+ 4. FINDING THE SONGS
+===============================================================================
+
+ 4.1 The song table
+
+ The driver plays song n when the game calls its "command" entry with n.
+ That entry jumps through a table of 16-bit code offsets, one per command:
+
+                        ASOUND.PIR     RSOUND.PIR
+       song table at    image+1D54h    image+2287h
+
+   uint16_t handler = le16(image + table + 2 * command);
+
+ (The table offset can also be read from the code at entry[1]: in ASOUND
+ it follows the byte BE, in RSOUND the bytes 2E FF 97.)
+
+ 4.2 Song handlers
+
+ A handler is a few machine-code instructions that start one voice per
+ track.  The converter only needs the track pointers, which can be read
+ with a byte scan:
+
+   p = image + handler;
+   for (;;) {
+       if      (p[0] == 0xB9)                { add_track(le16(p+1)); p += 3; }
+       else if (p[0] == 0x8D && p[1] == 0x0E){ add_track(le16(p+2)); p += 4; }
+       else if (p[0] == 0xE8)                { p += 3; }   /* call: skip  */
+       else if (p[0] == 0x2E && p[1] == 0x80){ p += 6; }   /* flag: skip  */
+       else break;
+   }
+   /* RSOUND lists track 0 twice at the start (for a setup call):
+      if tracks[0] == tracks[1], drop the first.                          */
+
+ Track pointers are DS offsets.  Track order = voice order (voice 0 first).
+
+ 4.3 Variant songs
+
+ Three songs have several versions; each time the song is played the
+ driver picks the next one.  If the handler scan finds no tracks, look
+ for one of two patterns within the first 60 bytes of the handler:
+
+   (a) a list of sub-handlers (TAVERN, RELATIVE):
+         bytes 83 FB nn          ->  number of variants = nn + 1
+         bytes 2E FF A7 lo hi    ->  table of nn+1 code offsets at lo hi
+       Each table entry is a normal handler (4.2).
+
+   (b) a toggle (VISTOWN):
+         bytes 2E 80 36 .. .. FF 75 rr   (6 bytes, then 75 rr)
+       variant 1 = handler at (offset of 75) + 2
+       variant 2 = variant 1 + rr
+
+ Variant numbering in this text follows the driver's table order.
+ Note: in RSOUND, RELATIVE never rotates (the driver always plays variant
+ 2), but all three variants are present and can be converted.
+
+===============================================================================
+ 5. TRACK BYTECODE: NOTES
+===============================================================================
+
+ A track is a byte stream.  The first byte of each item decides its type:
+
+      00h..BDh   NOTE      2 bytes
+      BEh..FFh   COMMAND   1, 2, 3 or 5 bytes (section 6)
+
+   +--------+--------+
+   | pitch  |  dur   |      pitch 00h  = rest
+   +--------+--------+      dur        = length in ticks (1/60.8766 s)
+                            dur   00h  = END of this voice
+
+ One voice plays one note at a time; it sounds for "dur" ticks, then the
+ next item is read.  There are no separate note-off events.  Chords are
+ made from several voices.
+
+      MIDI note = pitch + 18 + transpose     (ASOUND)
+      MIDI note = pitch      + transpose     (RSOUND)
+
+===============================================================================
+ 6. TRACK BYTECODE: COMMANDS
+===============================================================================
+
+ Only the commands used by the shipped songs are listed.  "len" includes
+ the command byte.  lo hi = 16-bit DS offset.
+
+  cmd         len  meaning                                       MIDI
+  ----------  ---  --------------------------------------------  ----------
+  BE n         2   global setting                                ignore
+  BF lo hi     3   global setting                                ignore
+  C0 n         2   ticks per beat (tempo grid, see 8)            tempo
+  C1 n         2   global setting                                ignore
+
+  D4 x n lo hi 5   if var[x] == n: goto lo hi                    (VM, 7.4)
+  E6 x         2   var[x]++                                      (VM, 7.4)
+  E9 x n       3   var[x] = n                                    (VM, 7.4)
+
+  ED x y p d   5   RSOUND only: a note, pitch p, duration d      note
+                   (a glide; x, y can be ignored)
+  EE n         2   transpose following notes by n (signed)       --
+  F0 n         2   pan, 00 = left, 7F = right                    CC 10
+  F1 n         2   volume                                        CC 7
+  F2 n         2   envelope detail                               ignore
+  F3 r s       3   volume slide, see 8                           CC 7 ...
+  F4 n         2   velocity of the following notes               velocity
+  F5 a b c     4   RSOUND only: modulation                       ignore
+  F6 n         2   articulation                                  ignore
+  F7 n         2   articulation                                  ignore
+  F8 n         2   instrument (Appendix C)                       program
+
+  F9           1   return from call (no call active: no-op)      (VM, 7.2)
+  FA lo hi     3   call subroutine                               (VM, 7.2)
+  FB lo hi     3   goto                                          (VM, 7.2)
+  FC lo hi     3   goto, and make it the new track start         (VM, 7.2)
+  FD           1   restart at the track start (endless songs)    (VM, 7.2)
+  FE n         2   outer repeat                                  (VM, 7.3)
+  FF n         2   inner repeat                                  (VM, 7.3)
+
+ Lengths of other bytes, should you meet them: C2..CC = 3, CD..D4 = 5,
+ D5..E4 = 3, E7, E8 = 3, all else 2.  The songs do not use them.
+
+===============================================================================
+ 7. RUNNING A SONG (THE SMALL VM)
+===============================================================================
+
+ 7.1 State
+
+   struct Voice {
+       uint16_t pos;          /* read position (DS offset)                */
+       uint16_t start;        /* track start; FD goes here                */
+       uint16_t loop_in;      /* inner loop point  (FF)                   */
+       uint16_t loop_out;     /* outer loop point  (FE)                   */
+       uint8_t  count_in;     /* inner repeat counter, 0 = not repeating  */
+       uint8_t  count_out;    /* outer repeat counter                     */
+       uint16_t ret;          /* return address of FA, 0 = none           */
+       int8_t   transpose;
+       uint8_t  volume, slide_step, slide_rate, slide_count;
+   };
+   uint8_t var[256];          /* song variables, shared by all voices     */
+
+ At song start:  pos = start = loop_in = loop_out = track pointer,
+                 everything else 0, and all var[] = 0.
+
+ 7.2 Calls and jumps
+
+   FA lo hi   ret = pos + 3; pos = lo hi        (one level only)
+   F9         if (ret) { pos = ret; ret = 0; } else pos += 1;
+   FB lo hi   pos = lo hi
+   FC lo hi   pos = start = loop_in = loop_out = lo hi
+   FD         pos = loop_in = loop_out = start  (song loops forever;
+                                                 stop after N passes)
+
+ 7.3 Repeats
+
+ FF and FE are two independent repeat levels.  n = 00 marks a loop point,
+ n > 00 jumps back.  The body plays  n+1  times.
+
+   FF 00  ...body...  FF 03          ->  body plays 4 times
+   ^                     |
+   |_____________________|  x3
+
+ When a loop has finished, the loop point moves to just after it, so loops
+ in a row need no extra marker:
+
+   FF 00  A  FF 01  B  FF 02  C ...  ->  A A  B B B  C ...
+
+ Without any FF 00 the loop point is the track start.
+
+ FE is the outer level.  FE 00 sets BOTH loop points (and clears the inner
+ counter); jumping back with FE also resets the inner loop point:
+
+   FE 00  A  FF 00  B  FF 01  C  FE 02
+   ^         ^         |         |
+   |         |_________|  x1     |
+   |_____________________________|  x2
+
+     ->  A B B C   A B B C   A B B C
+
+ In pseudo-C:
+
+   case 0xFF:                                   /* inner repeat         */
+       if (v->count_in == 0) {
+           if (n == 0) { v->pos += 2; v->loop_in = v->pos; break; }
+           v->count_in = n;  v->pos = v->loop_in;  break;
+       }
+       if (--v->count_in) { v->pos = v->loop_in; break; }
+       v->pos += 2;  v->loop_in = v->pos;  break;
+
+   case 0xFE:                                   /* outer repeat         */
+       if (v->count_out == 0) {
+           if (n == 0) { v->pos += 2; v->loop_out = v->loop_in = v->pos;
+                         v->count_in = 0; break; }
+           v->count_out = n;  v->pos = v->loop_in = v->loop_out;  break;
+       }
+       if (--v->count_out) { v->pos = v->loop_in = v->loop_out; break; }
+       v->pos += 2;  v->loop_out = v->loop_in = v->pos;  break;
+
+ 7.4 Song variables
+
+ The songs use them only for second endings: E9 sets a variable, the
+ passage plays, E6 counts it up, and D4 x n lo hi jumps to the other
+ ending on the next pass.
+
+ Because ALL voices share var[], the voices must run interleaved:
+
+   for (tick = 0; voices playing; tick++)
+       for (v = 0; v < nvoices; v++)          /* lower voice first      */
+           if (voice v's current note has ended at this tick)
+               execute v's commands up to and including its next note;
+
+ Running one voice to the end before starting the next can pick the
+ wrong ending.
+
+ 7.5 The fetch loop
+
+   for (;;) {
+       b = DS[v->pos];
+       if (b <= 0xBD) {                                /* note          */
+           pitch = b;  dur = DS[v->pos+1];  v->pos += 2;
+           if (dur == 0) voice_ends();
+           else play(pitch, dur), volume_slide(v, dur);  /* section 8   */
+           return;                                     /* wait dur ticks */
+       }
+       execute command b  (section 6, 7.2 .. 7.4);
+   }
+
+ 7.6 Echo voices (ASOUND)
+
+ About half the AdLib voices are copies of another voice: they set their
+ own instrument and volume, rest for 3 ticks, then FC or FA into the other
+ voice's data -- a chorus effect for the FM chip.  A MIDI converter can
+ drop a voice whose notes (after one leading rest) equal an earlier
+ voice's notes.
+
+===============================================================================
+ 8. TIMING, PITCH AND VOLUME
+===============================================================================
+
+ TIME     1 tick = 1 / 60.8766 s  (the driver's timer: 1193182 / 4C90h Hz).
+          Durations are in ticks.  C0 n = ticks per beat, so
+
+              BPM = 60 * 60.8766 / n            (TITLE: n = 1Ch -> 130.4)
+
+          Some songs use a half-beat for n; doubling n until BPM < 200
+          gives a sensible bar grid.
+
+ PITCH    ASOUND: MIDI note = pitch + 18 + transpose
+          RSOUND: MIDI note = pitch + transpose
+
+ VOLUME   F1 v sets the volume (send CC 7 = v at once).
+          F3 r s starts a slide:  rate = r, step = s, counter = 1.
+          While a note plays, on each of its ticks:
+
+              if (step) {
+                  counter = (counter - 1) & 0xFF;
+                  if (counter == 0) {
+                      counter = rate;
+                      volume  = (volume + (int8_t)step) & 0xFF;
+                      if (volume > 0x7F) {          /* ran off an end */
+                          volume = (volume > 0xAF) ? 0 : 0x7F;
+                          step   = 0;               /* slide stops    */
+                      }
+                      send CC 7 = volume  at this tick;
+                  }
+              }
+
+          Example: F1 7E  F3 0B FF  = start at 126, then -1 every 11 ticks.
+
+===============================================================================
+ 9. WRITING A MIDI FILE
+===============================================================================
+
+ One MIDI track per voice, one channel per voice (skip channel 10, the
+ drum channel).  Choosing PPQ = ticks per beat (C0) keeps one bytecode tick
+ equal to one MIDI tick:
+
+     tempo (us per quarter) = PPQ * 1000000 / 60.8766
+
+   bytecode              MIDI event(s)
+   --------------------  ---------------------------------------------------
+   pitch dur  (pitch>0)  note-on (note, velocity) at t;  note-off at t+dur
+   00 dur                nothing (time passes)
+   ED x y p d            as a note with pitch p, duration d
+   F1 v                  CC 7 = v
+   F3 r s                CC 7 at every slide step (section 8)
+   F0 n                  CC 10 = n
+   F4 n                  velocity for the following note-ons
+   F8 n                  program change (Appendix C)
+   EE n                  add n to following notes
+   everything else       nothing (runs in the VM, or is ignored)
+
+ A reverb send (CC 91) is not in the data; around 110 sounds right.
+
+===============================================================================
+ 10. A WORKED EXAMPLE
+===============================================================================
+
+ Start of TITLE, ASOUND voice 2 (DS:B7F5):
+
+   F8 04          instrument 04            -> GM 60, French horn
+   F1 64          volume 100               -> CC 7 = 100
+   F3 0B FF       slide -1 every 11 ticks  -> CC 7 = 99, 98, ... later
+   F0 7F          pan right                -> CC 10 = 127
+   F7 02          articulation             (ignored)
+   F4 4E          velocity 78
+   3D 15          3Dh + 18 = 79 (G5), 21 ticks
+   3D 07          G5, 7 ticks
+   F4 53          velocity 83
+   3D 07          G5, 7 ticks
+   00 07          rest, 7 ticks
+   F4 2B          velocity 43
+   3B 0E          77 (F5), 14 ticks
+
+ The same bars in RSOUND (DS:0DFA) -- pitch bytes are already MIDI:
+
+   F8 1B  F1 64  F3 0B FF  F0 00  F4 4E  4F 15  4F 07 ...
+                                         4Fh = 79 = G5
+
+===============================================================================
+ 11. APPENDIX A: SONG LIST
+===============================================================================
+
+  cmd  name       voices ASOUND / RSOUND   notes
+  ---  ---------  ----------------------   -------------------------------
+   9   TITLE           8 / 8
+  10   BIGTREAS        6 / 6               endless (FD)
+  11   MRCHDAUT        6 / 3
+  12   NIECE           4 / 2
+  13   GOVDAUT         6 / 3
+  14   DIVPLUND        6 / 4
+  15   BARMAID         6 / 4
+  16   FINDTRES        6 / 4               RSOUND: endless
+  17   GOVENEMY        6 / 4
+  18   GOVFREND        6 / 4
+  19   GOVREWRD        4 / 2
+  20   MERCHANT        4 / 2
+  21   PLUNDER         6 / 4               endless (FD)
+  22   RELATIVE        3 variants          rotating list
+  23   TAVERN          3 / 4 variants      rotating list
+  24   WEDDING         6 / 3
+  27   ENDGAME         6 / 6
+  43   JAILTUNE        4 / 2
+  44   VISTOWN         2 variants          toggle
+  45   SHIPRITE        6 / 3
+
+ ASOUND voice counts include the echo voices (7.6).
+
+===============================================================================
+ 12. APPENDIX B: ADLIB VS ROLAND
+===============================================================================
+
+                         ASOUND.PIR              RSOUND.PIR
+  ---------------------  ----------------------  ------------------------
+  data segment           image + 22C0h           image + 2BE0h
+  song table             image + 1D54h           image + 2287h
+  track pointer bytes    B9 lo hi                8D 0E lo hi
+                                                 (track 0 listed twice)
+  MIDI note              pitch + 18              pitch
+  ED                     not used                5-byte note
+  F5                     not used                4 bytes
+  echo voices            yes                     no
+  tavern variants        3                       4
+  instrument numbers     driver's own patches    MT-32 patches
+
+ Everything else -- bytecode, repeats, calls, variables -- is the same.
+
+===============================================================================
+ 13. APPENDIX C: INSTRUMENTS
+===============================================================================
+
+ F8 n selects the instrument.  Suggested General MIDI programs (0-based);
+ "oct" = semitones to add for a GM synth.  Where the songs use one number
+ for more than one sound, the most common choice is given.
+
+   ASOUND.PIR                          RSOUND.PIR (MT-32 patch numbers)
+   F8   GM   sound            oct      F8   GM   sound
+   --   ---  ---------------  ---      --   ---  ----------------
+   00    23  tango accordion   0       0F    23  tango accordion
+   01    23  tango accordion   0       1B    60  French horn
+   02    23  tango accordion -12       31    48  strings
+   03    23  tango accordion   0       33    45  pizzicato
+   04    60  French horn       0       34   110  bagpipe
+   05    48  strings         -12       36    42  cello
+   06    45  pizzicato         0       39    46  harp
+   07   110  bagpipe           0       3B    24  nylon guitar
+   08    42  cello             0       3C    46  harp
+   09    46  harp              0       40    32  acoustic bass
+   0A    24  nylon guitar      0       49    73  flute
+   0B    46  harp              0       4D    75  pan flute
+   0F    75  pan flute         0       53    71  clarinet
+   11    71  clarinet          0       56    70  bassoon
+   12    70  bassoon           0       5C    60  French horn
+   14    60  French horn       0       5E    57  trombone
+   15    57  trombone          0       6B    70  bassoon
+   17    78  whistle           0       6D    78  whistle
+
+ Shared numbers: AdLib 04 is sometimes a trombone (57), 05 sometimes a
+ pan flute (75), 09/0B and Roland 39/3C sometimes a nylon guitar (24).
+
+===============================================================================
+ 14. APPENDIX D: UNKNOWNS
+===============================================================================
+
+  - Exact meaning of BE, BF, C1, F2, F5, F6, F7.  None of them changes
+    which notes play, when, or how loud.
+  - The AdLib volume slide is assumed to behave like the Roland one (same
+    command, same parameters).
+
+                                                                   -- EOF --

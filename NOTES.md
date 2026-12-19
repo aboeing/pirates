@@ -5138,3 +5138,15 @@ the reflection target left out, ANISOTROPIC on the water colour map (stages 2 an
   `m_level * m_volume` every frame, so a bed started at its volume and dropped to volume squared one frame later (the
   capture showed an 80 % tavern bed at 0.64). `m_level` now starts at 1. Effect on the 2004 mix (headless tour, voice
   volumes): most beds run at 1.0 and do not change; ocean waves 0.368 -> 0.387, the sea wind 0.007 -> 0.027.
+- A new career lost the title tune: the intro scene's `PrepareMusic` forgets `g_musicSound` (`ForgetSound2D`) without
+  stopping it, so `GoldMusicEndTitlePhase` found NULL and TITLE played on under the sea music until quit. The title is
+  now tracked by its own handle (`GoldMusicNoteOpened` / `GoldMusicNoteReleased` from `Sound2D`).
+- In-game MIDI rendering (`GoldMusicRender.cpp`): a tune with no mp3/ogg/wav but a `<name>.mid` (the Win16 files on
+  vgmpf) or the DOS game's `RSOUND.PIR` / `ASOUND.PIR` in the Gold folder is rendered once to
+  `<save folder>/GoldMusicCache/<name>.wav` with TinySoundFont and `pirates64_assets/gm_subset.sf2` (GeneralUser GS 1.471,
+  the 22 presets the songs use), levelled to −18 dBFS RMS / −1 dBFS peak. pir2mid (`third_party/pir2mid`) reads the
+  drivers in memory; the refactored library writes byte-identical MIDI to the command-line tool. Headless from
+  `RSOUND.PIR` alone: 24 tunes, 284 MB, TITLE rendered in 0.29 s before the menu asked for it and played at −22 dB RMS
+  in the mix; the other 23 on a worker thread in about 1.3 s.
+- Off Windows `GetUserGameDirectory` is `Z:\...\` (the port's shell layer), which `fopen` cannot open: `GoldUserDir`
+  strips the drive and turns the separators. This also fixes the save-folder lookup of a relative `GoldMusicDir`.

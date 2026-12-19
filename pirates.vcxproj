@@ -442,6 +442,10 @@
     <ClCompile Include="src\platform\D3DXGuids.cpp">
       <IncludeInUnityFile>false</IncludeInUnityFile>
     </ClCompile>
+    <!-- Gold Music's MIDI renderer: TinySoundFont and pir2mid built in, kept out of the unity files (windows.h min/max). -->
+    <ClCompile Include="src\audio\GoldMusicRender.cpp">
+      <IncludeInUnityFile>false</IncludeInUnityFile>
+    </ClCompile>
     <!-- The crash reports: installed by its own init_seg(lib) initialiser, so kept out of the unity files. -->
     <ClCompile Include="src\platform\CrashHandler.cpp">
       <IncludeInUnityFile>false</IncludeInUnityFile>
@@ -461,6 +465,7 @@
     <ClInclude Include="src\audio\AudioSystem.h" />
     <ClInclude Include="src\audio\GameAudio.h" />
     <ClInclude Include="src\audio\GoldMusic.h" />
+    <ClInclude Include="src\audio\GoldMusicRender.h" />
     <ClInclude Include="src\audio\LandBattleSounds.h" />
     <ClInclude Include="src\audio\SceneSounds.h" />
     <ClInclude Include="src\audio\SharedSoundData.h" />

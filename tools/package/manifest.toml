@@ -99,7 +99,7 @@ what = "the WASD control scheme's default key map"
 [[file]]
 dest = "pirates64_assets/"
 src = "dist/pirates64_assets/*"
-what = "the WASD control scheme's keypad faces, without the number pad's digits"
+what = "the WASD control scheme's keypad faces, without the number pad's digits; gm_subset.sf2, the SoundFont Gold Music renders MIDI with"
 
 # Its key labels as pictures in the faces' digits' look (tools/assets/keypad_labels.py; the glyphs drawn from Crimson
 # Text SemiBold). Missing ones fall back to text labels.
@@ -147,6 +147,11 @@ what = "DXVK's licence (zlib)"
 dest = "pirates64_license_sdl3.txt"
 src = "third_party/SDL3/LICENSE.txt"
 what = "SDL's licence (zlib)"
+
+[[file]]
+dest = "pirates64_license_generaluser_gs.txt"
+src = "third_party/generaluser_gs/LICENSE.txt"
+what = "GeneralUser GS's licence (pirates64_assets/gm_subset.sf2)"
 
 # Sharp text: the game's font textures at 4x (2x for the 1024-wide ones), made from the original textures by
 # tools/assets/font_hires.py (docs/features/fonts.md). Loaded by path in place of the original texture

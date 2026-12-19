@@ -9,6 +9,17 @@ SDL 3.4.20 (SDL3.dll: the gamepads)
     https://github.com/libsdl-org/SDL
     zlib licence; the full text is in pirates64_license_sdl3.txt.
 
+TinySoundFont and TinyMidiLoader (linked into the game: Gold Music's MIDI renderer)
+    https://github.com/schellingb/TinySoundFont
+    MIT licence, (c) Bernhard Schelling.
+
+GeneralUser GS 1.471 (pirates64_assets/gm_subset.sf2: the 22 presets the Gold tunes use, samples unchanged)
+    http://www.schristiancollins.com
+    (c) S. Christian Collins; the full text is in pirates64_license_generaluser_gs.txt.
+
+pir2mid (linked into the game: reads the Pirates! Gold DOS music drivers)
+    BSD 2-clause licence, (c) Adrian Boeing; third_party/pir2mid/LICENSE in the source.
+
 Middleware
 ----------
 The game uses the same middleware as the original. Each belongs to its owner.

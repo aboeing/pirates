@@ -13,6 +13,7 @@
 #include "audio/AudioDefines.h"
 #include "audio/AudioScripts.h"
 #include "audio/GameAudio.h"
+#include "audio/GoldMusicRender.h"
 #include "audio/Sound.h"
 #include "core/FileStream.h"
 #include "core/IniFile.h"
@@ -85,6 +86,7 @@ struct GoldSlotState {
     char raw[GOLD_SLOT_STRING];                 // the string as configured, written back as is
     char paths[GOLD_SLOT_TRACKS][GOLD_PATH_MAX];  // resolved files, missing ones already dropped
     int count;
+    int named;   // names in raw, found or not: fewer found means a render may still bring some
     int cursor;  // the track the next play gets
     int last;    // the track the last play got (what the second resolve of the same play returns)
     int lastAdvanceMs;  // when the cursor last moved (GetElapsedTimeMs), for the restart debounce below
@@ -113,6 +115,26 @@ static bool GoldFileExists(const char* path) {
     return true;
 }
 
+// The user game directory as fopen takes it. Off Windows the port's shell layer reports it as a drive path
+// ("Z:\\Users\\...\\My Games\\game\\"), which the C library cannot open.
+static void GoldUserDir(char* out, int size) {
+    String documents = GetUserGameDirectory();
+    const char* path = documents.m_chars;
+#if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
+    if (path[0] != '\0' && path[1] == ':') {
+        path += 2;
+    }
+#endif
+    snprintf(out, size, "%s", path);
+#if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
+    for (char* c = out; *c != '\0'; ++c) {
+        if (*c == '\\') {
+            *c = '/';
+        }
+    }
+#endif
+}
+
 static bool GoldResolveFile(const char* file, char* out, int size) {
     if (file == NULL || file[0] == '\0') {
         return false;
@@ -125,18 +147,27 @@ static bool GoldResolveFile(const char* file, char* out, int size) {
     if (GoldFileExists(out)) {
         return true;
     }
-    String documents = GetUserGameDirectory();
-    snprintf(out, size, "%s%s/%s", documents.m_chars, s_goldMusicDir, file);
+    char documents[GOLD_PATH_MAX];
+    GoldUserDir(documents, GOLD_PATH_MAX);
+    snprintf(out, size, "%s%s/%s", documents, s_goldMusicDir, file);
     return GoldFileExists(out);
 }
 
-// <dir>/<name>.mp3, then .ogg, in the working directory and then the user's game directory.
+// Where a tune rendered from MIDI goes (GoldMusicRender): <user game dir>/GoldMusicCache/<name>.wav.
+static void GoldCachePath(const char* name, char* out, int size) {
+    char documents[GOLD_PATH_MAX];
+    GoldUserDir(documents, GOLD_PATH_MAX);
+    snprintf(out, size, "%sGoldMusicCache/%s.wav", documents, name);
+}
+
+// <dir>/<name>.mp3, then .ogg, then .wav, in the working directory and then the user's game directory; last the
+// render cache.
 static bool GoldResolveSlot(const char* name, char* out, int size) {
     if (name == NULL || name[0] == '\0') {
         return false;
     }
-    static const char* const extensions[] = {".mp3", ".ogg"};
-    for (int i = 0; i < 2; ++i) {
+    static const char* const extensions[] = {".mp3", ".ogg", ".wav"};
+    for (int i = 0; i < 3; ++i) {
         char file[GOLD_PATH_MAX];
         if (strchr(name, '.') != NULL) {
             snprintf(file, GOLD_PATH_MAX, "%s", name);
@@ -150,7 +181,8 @@ static bool GoldResolveSlot(const char* name, char* out, int size) {
             return false;
         }
     }
-    return false;
+    GoldCachePath(name, out, size);
+    return GoldFileExists(out);
 }
 
 static void GoldTraceNote(const char* text, const char* a, const char* b);
@@ -159,6 +191,7 @@ static void GoldTraceNote(const char* text, const char* a, const char* b);
 static void GoldLoadSlot(int index) {
     GoldSlotState* slot = &s_slots[index];
     slot->count = 0;
+    slot->named = 0;
     slot->cursor = 0;
     slot->last = 0;
     slot->lastAdvanceMs = 0;
@@ -179,6 +212,7 @@ static void GoldLoadSlot(int index) {
         if (start[0] == '\0') {
             continue;
         }
+        ++slot->named;
         if (GoldResolveSlot(start, slot->paths[slot->count], GOLD_PATH_MAX - 1)) {
             ++slot->count;
         } else {
@@ -300,8 +334,24 @@ static bool GoldSlotMatchesCue(int index, int soundId) {
 // The slot the cheat console is playing, or -1; answers ahead of phases and contexts.
 static int s_debugSlot = -1;
 
+// A slot short of tracks takes the files a render has written since it was last loaded.
+static int s_renderSeen = 0;
+static void GoldTakeRendered(void) {
+    int finished = GoldRenderFinished();
+    if (finished == s_renderSeen) {
+        return;
+    }
+    s_renderSeen = finished;
+    for (int i = 0; i < GOLD_SLOT_COUNT; ++i) {
+        if (s_slots[i].count < s_slots[i].named) {
+            GoldLoadSlot(i);
+        }
+    }
+}
+
 // Order: debug slot, active context's row, the cue's base row. -1 is the original.
 static int GoldFindSlot(int soundId) {
+    GoldTakeRendered();
     if (s_debugSlot >= 0 && s_slots[s_debugSlot].count != 0 && GoldSlotMatchesCue(s_debugSlot, soundId)) {
         return s_debugSlot;
     }
@@ -380,7 +430,78 @@ static void GoldSetOwns(bool on, const char* reason) {
 #define GOLD_PHASE(on, reason) GoldSetPhase(on, reason)
 #define GOLD_OWNS(on, reason) GoldSetOwns(on, reason)
 
+// A tune with no audio file but a MIDI source (<name>.mid, or the DOS game's RSOUND.PIR / ASOUND.PIR in the Gold
+// folder) is rendered once into the cache. The title is rendered first and at once, so the menu can play it.
+static bool GoldResolveAny(const char* const* names, int count, char* out, int size) {
+    for (int i = 0; i < count; ++i) {
+        if (GoldResolveFile(names[i], out, size)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void GoldMusicRenderMissing(void) {
+    if (g_goldMusic == 0 || GoldRenderBusy()) {
+        return;
+    }
+    static const char* const drivers[] = {"RSOUND.PIR", "rsound.pir", "ASOUND.PIR", "asound.pir"};
+    char driver[GOLD_PATH_MAX];
+    bool haveDriver = GoldResolveAny(drivers, 4, driver, GOLD_PATH_MAX);
+    static GoldRenderJob jobs[GOLD_SLOT_COUNT * GOLD_SLOT_TRACKS];
+    int count = 0;
+    bool titleFirst = false;
+    for (int i = 0; i < GOLD_SLOT_COUNT; ++i) {
+        char list[GOLD_SLOT_STRING];
+        snprintf(list, GOLD_SLOT_STRING, "%s", s_slots[i].raw);
+        for (char* name = strtok(list, " \t"); name != NULL; name = strtok(NULL, " \t")) {
+            bool seen = strchr(name, '.') != NULL || strlen(name) >= sizeof(jobs[0].name);
+            for (int j = 0; j < count && !seen; ++j) {
+                seen = strcmp(jobs[j].name, name) == 0;
+            }
+            char found[GOLD_PATH_MAX];
+            if (seen || GoldResolveSlot(name, found, GOLD_PATH_MAX)) {
+                continue;
+            }
+            GoldRenderJob* job = &jobs[count];
+            char midi[2][64];
+            snprintf(midi[0], sizeof(midi[0]), "%s.mid", name);
+            snprintf(midi[1], sizeof(midi[1]), "%s.MID", name);
+            const char* const midiNames[] = {midi[0], midi[1]};
+            if (!GoldResolveAny(midiNames, 2, job->midi, GOLD_RENDER_PATH)) {
+                if (!haveDriver) {
+                    continue;
+                }
+                job->midi[0] = '\0';
+            }
+            snprintf(job->name, sizeof(job->name), "%s", name);
+            GoldCachePath(name, job->wav, GOLD_RENDER_PATH);
+            if (count == 0 && i == 0) {
+                titleFirst = true;
+            }
+            ++count;
+        }
+    }
+    if (count == 0) {
+        return;
+    }
+    char bank[GOLD_PATH_MAX];
+    if (!GoldResolveFile("gm_subset.sf2", bank, GOLD_PATH_MAX)) {
+        snprintf(bank, GOLD_PATH_MAX, "pirates64_assets/gm_subset.sf2");
+    }
+    char documents[GOLD_PATH_MAX];
+    GoldUserDir(documents, GOLD_PATH_MAX);
+    char cache[GOLD_PATH_MAX];
+    snprintf(cache, GOLD_PATH_MAX, "%sGoldMusicCache", documents);
+    GoldMusicLog("render-start", "tracks=%d title=%d driver=%s bank=%s", count, titleFirst ? 1 : 0,
+                 haveDriver ? driver : "-", bank);
+    if (GoldRenderStart(jobs, count, titleFirst, bank, haveDriver ? driver : NULL, cache)) {
+        GoldTakeRendered();
+    }
+}
+
 void GoldMusicStartTitleMusic(void) {
+    GoldMusicRenderMissing();
     if (g_goldMusic == 0 || s_slots[0].count == 0) {
         return;
     }

@@ -563,8 +563,8 @@ set(GAME_SOURCES
   src/pedia/PediaNavigation.cpp
   src/pedia/PediaScreen.cpp
   src/audio/AudioDefines.cpp
-  src/audio/GoldMusic.cpp
   src/audio/AudioControl.cpp
+  src/audio/GoldMusic.cpp
   src/audio/SceneSounds.cpp
   src/audio/LandBattleSounds.cpp
   src/audio/TownSounds.cpp
@@ -698,4 +698,5 @@ set(GAME_SOURCES
   src/sneak/SneakAroundTown.cpp
   src/sneak/SneakDraw.cpp
   src/platform/EvalTimelock.cpp
-  src/platform/D3DXGuids.cpp)
+  src/platform/D3DXGuids.cpp
+  src/audio/GoldMusicRender.cpp)
