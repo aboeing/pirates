@@ -7,6 +7,7 @@
 #include "audio/AudioManager.h"
 #include "audio/AudioScripts.h"
 #include "audio/GameAudio.h"
+#include "audio/GoldMusic.h"
 #include "game/GameGlobals.h"
 #include "game/ShipSpawn.h"
 #include "render/SceneModel.h"
@@ -67,6 +68,10 @@ static __forceinline NiPoint3 GetLandingPartySoundPosition() {
 }
 
 void PrepareMusic(int track, int track2, int variant, int variant2) {
+#if defined(PIRATES_MODERN)
+    // Game thread: the request as made; the audio thread's side is the AudioManager lines that follow.
+    GoldMusicLog("prep-music", "track=%d track2=%d variant=%d variant2=%d", track, track2, variant, variant2);
+#endif
     if (track != -1) {
         g_bMusicPlaying = true;
         ForgetSound2D(&g_musicSound);
@@ -84,6 +89,10 @@ void PrepareMusic(int track, int track2, int variant, int variant2) {
 }
 
 void StartPreparedMusic() {
+#if defined(PIRATES_MODERN)
+    GoldMusicLog("prep-start", "music=%d music2=%d sound=%p sound2=%p", g_bMusicPlaying ? 1 : 0,
+                 g_bMusic2Playing ? 1 : 0, (void*)g_musicSound, (void*)g_music2Sound);
+#endif
     if (g_bMusicPlaying) {
         g_audioManager.QueueResumeSound(&g_musicSound, false);
     }
@@ -112,6 +121,10 @@ void StartPreparedMusic() {
 }
 
 void StopPreparedMusic(bool music, bool music2, float fadeTime) {
+#if defined(PIRATES_MODERN)
+    GoldMusicLog("prep-stop", "music=%d music2=%d fade=%.2f playing=%d/%d sound=%p", music ? 1 : 0, music2 ? 1 : 0,
+                 fadeTime, g_bMusicPlaying ? 1 : 0, g_bMusic2Playing ? 1 : 0, (void*)g_musicSound);
+#endif
     if (g_bMusicPlaying && music) {
         ReleaseSound2D(&g_musicSound);
         g_bMusicPlaying = false;

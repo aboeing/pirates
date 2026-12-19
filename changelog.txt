@@ -1,5 +1,14 @@
 Sid Meier's Pirates! rebuild: everything that differs from the original game (newest first).
 
+== 2026-12-19 ==
+
+Features
+- Pirates! Gold soundtrack: with your own mp3s of the 1993 Gold music in a folder, the title, towns, taverns, merchants, shipwrights, governors, the barmaid, the governor's daughter, rewards and hostile governors, dividing the plunder, plunder, treasure, weddings, relatives, the lost city, jail and retirement play their Gold tunes. The sea, battles, duels and dances keep the 2004 music. Options, Audio Settings, "Soundtrack", or `Config.ini`'s `[GoldMusic]` group (`GoldMusic`, `GoldMusicDir`, `GainDb`, one key per tune). (game, feature)
+- Cheat console: `dock <city>` sails into that port, `scene <name>` plays a treasure, wedding, relative, lost city, plunder, divide or retirement scene, `goldmusic` lists or plays the Gold tunes. (game, feature)
+
+Fixes (always on)
+- Fixed background sound loops (ocean, wind, tavern and shop ambience) dropping to their volume squared a moment after they start. (game)
+
 == 2026-12-17 ==
 
 Features

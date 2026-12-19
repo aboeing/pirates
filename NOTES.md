@@ -5114,3 +5114,27 @@ the reflection target left out, ANISOTROPIC on the water colour map (stages 2 an
   compiles). It covers the header rules only; the scope gating, `UpgradeEffectStages`' early return and mask merge, `SetWorldAnisotropy(0)`'s restore and the
   state manager's call order are covered by the headless checks (TextureFiltering 1, HUD, menus byte-identical). port.py `diff` now writes files the patch adds (it skipped them) and orders the patch by path, so it is the same on every file system.
 - The sea scenes' scripts are for 1280x720: at 2560x1440 `quickstart` ran the governor's mansion before the sea (extra Enters, +20 s needed).
+
+## 2026-12-19: Gold Music (docs/features/gold_music.md), and the sound groups' squared volume
+
+- Gold Music: the 1993 soundtrack's mp3s stand in for the 2004 cues by a filename redirect at the two places a cue's file
+  is named (`Sound2D::Open`, `SharedSoundData::Init`); everything is under `PIRATES_MODERN` and inert with
+  `GoldMusic = 0` (headless: only the 2004 files open, no cut, no mute). The design, keys and measurements are in the
+  feature doc.
+- Root causes met on the way (each checked in `music-trace.log` / the audio capture, headless):
+  - an absolute path went through `MakeSoundFileName` (extension appended twice) and the asset index: opened directly now;
+  - the title's prepared music lives outside the music player, so `QueueStopAllMusic` never stopped it and Load Game never
+    ended the title phase: `PlayCareer` ends it and fades `g_musicSound`;
+  - arriving in port starts the town cue twice ~130 ms apart (scripts 95 and 7): 1 s debounce per slot;
+  - the town cues' `keepPosition` cross-fade started Gold tunes mid-track at a random 0.75: hard cut for Gold;
+  - `PlayMusicIfIdle`-style one-off tunes play beside the town tune in the 2004 game; with Gold they were buried, so the
+    player is muted while a Gold file plays on `g_musicSound` (needs `g_bMusicPlaying`: the handle goes stale after a
+    duel);
+  - the mixer applies volume to the 10/6 power (`miles.cpp`), so a linear dB gain overshot (−8 dB came out −13.3 dB):
+    `GainDb` uses a 0.6 exponent.
+- After a tavern duel the original restarts only the music (`StartTavernSounds(..., ambience = false)`); with Gold on the
+  room's ambience restarts too.
+- Bug (`PIRATES_BUGFIX`, class 2): `SoundGroup::SetVolume` set the fade level `m_level` to the volume, and `Update` applies
+  `m_level * m_volume` every frame, so a bed started at its volume and dropped to volume squared one frame later (the
+  capture showed an 80 % tavern bed at 0.64). `m_level` now starts at 1. Effect on the 2004 mix (headless tour, voice
+  volumes): most beds run at 1.0 and do not change; ocean waves 0.368 -> 0.387, the sea wind 0.007 -> 0.027.

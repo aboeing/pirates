@@ -6,6 +6,7 @@
 
 #include "audio/AudioControl.h"
 #include "audio/GameAudio.h"
+#include "audio/GoldMusic.h"
 #include "battle/BattleSetup.h"
 #include "core/Angles.h"
 #include "core/String.h"
@@ -294,7 +295,15 @@ void BeginPlunderScene(int scene, int specialist, bool bUnlit)
     PushWorldLightsOff();
     g_pWater->Hide();
     g_sceneTimeMs = g_currentScaledInputLogTimeMs;
+#if defined(PIRATES_MODERN)
+    // The divide tune starts with the offer screen; the accepted division keeps it rather than restarting it.
+    if (g_goldMusic != 0 && scene == PS_DIVIDE_PLUNDER_ASK) {
+        PrepareMusic(S2D_Carib_DivPlunder, -1, -1, -1);
+        StartPreparedMusic();
+    } else if (scene == PS_DIVIDE_PLUNDER && !(g_goldMusic != 0 && g_bMusicPlaying)) {
+#else
     if (scene == PS_DIVIDE_PLUNDER) {
+#endif
         PrepareMusic(S2D_Carib_DivPlunder, -1, -1, -1);
         StartPreparedMusic();
     }

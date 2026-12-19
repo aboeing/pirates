@@ -9,6 +9,7 @@
 
 #include "audio/AudioDriver.h"
 #endif
+#include "audio/GoldMusic.h"
 #include "audio/SharedSoundData.h"
 #include "core/AssetIndex.h"
 #include "platform/WinMain.h"
@@ -449,6 +450,13 @@ void AudioManager::StopSound2D(bool queued, int script, Sound2D** handle, float 
         m_queue.Post(command);
         return;
     }
+#if defined(PIRATES_MODERN)
+    if (GoldMusicHandleName(handle) != NULL) {
+        GoldMusicLog("stop2d", "via=AudioManager::StopSound2D which=%s script=%d fade=%.2f sound=%p matched=%d",
+                     GoldMusicHandleName(handle), script, fadeTime, (void*)*handle,
+                     (*handle != NULL && PlaysScript2D(*handle, script)) ? 1 : 0);
+    }
+#endif
     if (handle != NULL && *handle != NULL && PlaysScript2D(*handle, script)) {
         if (fadeTime > 0.0f) {
             (*handle)->FadeOut(fadeTime, -1.0f, 0.0f, -1.0f);
@@ -853,6 +861,9 @@ void AudioManager::StartMusicTrack(bool queued, int script, int volume, Sound2D*
     if (!CheckAudioSystem()) {
         return;
     }
+#if defined(PIRATES_MODERN)
+    GoldMusicLogPlay("AudioManager::StartMusicTrack", script, musicVolume, variant, false, 0.0f);
+#endif
     g_audioSystem.m_music.Play(script, musicVolume, 0.5f, 0, false, 0.0f, false, handle, variant, true, true);
 }
 
@@ -875,6 +886,9 @@ void AudioManager::QueueMusicTrack(bool queued, int script, int volume, Sound2D*
     if (!CheckAudioSystem()) {
         return;
     }
+#if defined(PIRATES_MODERN)
+    GoldMusicLogPlay("AudioManager::QueueMusicTrack", script, musicVolume, variant, false, 0.0f);
+#endif
     g_audioSystem.m_music.Play(script, musicVolume, 0.5f, 0, false, 0.0f, false, handle, variant, true, false);
 }
 

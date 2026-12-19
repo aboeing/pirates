@@ -10,6 +10,7 @@
 
 #include "audio/AudioManager.h"
 #include "audio/AudioSystem.h"
+#include "audio/GoldMusic.h"
 #include "cheats/CheatCommands.h"
 #include "core/FileStream.h"
 #include "core/IniFile.h"
@@ -1026,6 +1027,8 @@ static void LoadModernOptions(IniFile* ini, const String& path) {
         missing = true;
     }
 #endif
+    // The [GoldMusic] group (audio/GoldMusic.h). Last: it leaves the ini's current group set to its own.
+    GoldMusicLoadOptions(ini);
     if (missing) {
         WriteModernOptions(ini);
         ini->Save(path.m_chars, false);
@@ -1071,6 +1074,7 @@ static void WriteModernOptions(IniFile* ini) {
 #if defined(PIRATES_MACOS)
     WriteConfigFloat(ini, CONFIG_RENDER_SCALE, g_renderScale);
 #endif
+    GoldMusicWriteOptions(ini);
 }
 
 // Reads the [Cheats] group; a file without it gets it written back, as LoadFixOptions does.
@@ -1928,6 +1932,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 #endif
     RenderFrame(false, 0.0f, NULL);
 #ifdef PIRATES_MODERN
+    // Gold Music: the title theme starts with the title screen, so it plays under the benchmark and the world load
+    // rather than only once the menu scene is built (audio/GoldMusic.h). Silent when Gold is off or Title is unmapped.
+    GoldMusicStartTitleMusic();
     // The benchmark (the first start: shaders compiled on a cold cache) and the world scene's loading draw no frame
     // under the title: busy, for the hang watchdog (platform/CrashHandler.h).
     NoteBusyForHangWatchdog(1);

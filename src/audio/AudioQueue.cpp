@@ -5,6 +5,7 @@
 
 #include "audio/AudioManager.h"
 #include "audio/AudioSystem.h"
+#include "audio/GoldMusic.h"
 #include "audio/SharedSoundData.h"
 #include "audio/Sound.h"
 #include "core/Remarks.h"
@@ -270,6 +271,10 @@ void ExecuteAudioCommand(const AudioCommand& command) {
                                        static_cast<Sound3D**>(command.objects[1]));
         break;
     case AC_PlayMusic:
+#if defined(PIRATES_MODERN)
+        GoldMusicLogPlay("AC_PlayMusic", command.args[0], PercentToVolume(command.args[2]), command.args[6],
+                         command.args[5] != 0, command.values[0]);
+#endif
         g_audioManager.PlayMusic(false, command.args[0], command.args[2], command.args[3], command.args[4],
                                  command.args[5] != 0, command.values[0], command.args[1] != 0,
                                  static_cast<Sound2D**>(command.objects[0]), command.args[6]);
@@ -292,6 +297,9 @@ void ExecuteAudioCommand(const AudioCommand& command) {
         break;
     case AC_StopAllMusic: {
         float fadeTime = command.values[0];
+#if defined(PIRATES_MODERN)
+        GoldMusicLog("music-stopall", "via=AC_StopAllMusic fade=%.2f", fadeTime);
+#endif
         if (CheckAudioSystem()) {
             g_audioSystem.m_music.Stop(fadeTime);
         }
@@ -301,10 +309,16 @@ void ExecuteAudioCommand(const AudioCommand& command) {
         g_audioSystem.m_music.m_taperVolume = command.values[0];
         break;
     case AC_SetMusicCues:
+#if defined(PIRATES_MODERN)
+        GoldMusicLog("music-cues", "via=AC_SetMusicCues count=%d table=%p", command.args[0], command.objects[0]);
+#endif
         g_audioSystem.m_music.m_cues = static_cast<MusicCue*>(command.objects[0]);
         g_audioSystem.m_music.m_cueCount = command.args[0];
         break;
     case AC_ClearMusicCues:
+#if defined(PIRATES_MODERN)
+        GoldMusicLog("music-cues", "via=AC_ClearMusicCues count=0 was=%d", g_audioSystem.m_music.m_cueCount);
+#endif
         g_audioSystem.m_music.m_cues = NULL;
         g_audioSystem.m_music.m_cueCount = 0;
         break;
@@ -339,6 +353,13 @@ void ExecuteAudioCommand(const AudioCommand& command) {
     }
     case AC_ReleaseSound2D: {
         Sound** handle = static_cast<Sound**>(command.objects[0]);
+#if defined(PIRATES_MODERN)
+        // Not a StopSound2D, but it ends the same sound; the title code releases the music channel this way.
+        if (GoldMusicHandleName(handle) != NULL) {
+            GoldMusicLog("stop2d", "via=AC_ReleaseSound2D which=%s sound=%p", GoldMusicHandleName(handle),
+                         handle != NULL ? (void*)*handle : NULL);
+        }
+#endif
         if (handle != NULL && *handle != NULL) {
             (*handle)->Stop(true);
             *handle = NULL;

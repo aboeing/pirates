@@ -42,3 +42,15 @@ void MilesSetSampleReverb(HSAMPLE sample, float send);
 // Marks a 2D sample (or a stream's) as an ambience bed: a spatial back end renders it as a bed that follows the head
 // instead of the stereo bypass. Reset when the sample is loaded again.
 void MilesSetSampleAmbience(HSAMPLE sample, int on);
+
+// Debug capture of the mix (audio-capture.wav) and of its levels and voices every 50 ms (audio-levels.log), in the
+// directory given (it ends in its separator), overwriting the last run's. Call after AIL_open_digital_driver; false
+// when there is no driver or a file will not open. Stopped and flushed when the driver is closed. With Apple Spatial
+// Audio only the stereo the back end is given is captured, not the voices it spatialises.
+bool MilesDebugStartCapture(const char* directory);
+// The clock of the lines' elapsed= (the game's GetElapsedTimeMs, as whole ms). Called on the mixer thread, so it must
+// be safe there. Set before MilesDebugStartCapture.
+void MilesDebugSetCaptureClock(int (*clock)(void));
+// The name a voice has in audio-levels.log (the file's name; a path is cut to its last part). Streams are named when
+// they open; a sample (loaded from memory) has none until this is called after it is loaded. Cleared with the sample.
+void MilesDebugSetSampleName(HSAMPLE sample, const char* name);

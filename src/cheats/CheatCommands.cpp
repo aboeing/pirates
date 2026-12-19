@@ -7,9 +7,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "audio/GoldMusic.h"
 #include "battle/BattleShipMotion.h"
 #include "battle/ShipBattleCore.h"
 #include "core/TextFormat.h"
+#include "core/TextWrap.h"
 #include "game/Challenge.h"
 #include "game/CrewAllocation.h"
 #include "game/EventLog.h"
@@ -22,6 +24,12 @@
 #include "quest/MapFeatures.h"
 #include "quest/Missions.h"
 #include "quest/TreasureMaps.h"
+#include "sailing/MoveShip.h"
+#include "scene/MaroonAndPrison.h"
+#include "scene/PlunderScene.h"
+#include "scene/WeddingAndLostCity.h"
+#include "ui/MessageBox.h"
+#include "ui/RetirementScreen.h"
 
 bool g_bCheatsEnabled = true;
 bool g_bCheatInvulnerable;
@@ -946,6 +954,121 @@ static bool CmdReveal(int, char** argv, CheatOutput& out) {
     return true;
 }
 
+// goldmusic list | <slot>: Gold Music's slot table, and a slot's track played now.
+static bool CmdGoldMusic(int argc, char** argv, CheatOutput& out) {
+    if (_stricmp(argv[1], "list") == 0) {
+        for (int i = 0; i < GoldMusicSlotCount(); i++) {
+            int tracks = 0;
+            const char* first = NULL;
+            const char* name = GoldMusicSlotName(i, &tracks, &first);
+            out.Print("%s: %d track%s", name, tracks, tracks != 1 ? "s" : "");
+        }
+        return true;
+    }
+    char error[96];
+    if (!GoldMusicDebugPlay(argv[1], error, (int)sizeof(error))) {
+        out.Print("%s: %s.", argv[1], error);
+        return false;
+    }
+    out.Print("%s playing.", argv[1]);
+    return true;
+}
+
+// dock <city>: puts the fleet in the city's port and enters the town, as sailing into it does (EnterPortFromSea).
+// The whole town visit runs inside the command, so no other command runs until the player leaves.
+static bool CmdDock(int, char** argv, CheatOutput& out) {
+    if (!RequireAtSea(out)) {
+        return false;
+    }
+    int city = MatchName(CNL_City, argv[1], "city", out);
+    if (city < 0) {
+        return false;
+    }
+    MoveFleetTo(g_cityStats[city].xPosLo, g_cityStats[city].yPosLo);
+    out.Print("Docking at %s.", CityName(city));
+    EnterPortFromSea(city);
+    return true;
+}
+
+// The plunder scenes (a battle's prize, the division in town) as a box over the scene, closing by itself.
+static void ShowPlunderTest(int scene, int specialist) {
+    g_textFormatter.SetText("Scene test.\n");
+    WordWrap(40, 0);
+    BeginPlunderScene(scene, specialist, false);
+    ShowMessageBox(g_hudWidth / 16, g_hudHeight / 16, g_emptyText, 0, 8000, DrawPlunderScene, NULL, -1, false, false);
+    EndPlunderScene();
+}
+
+static const char* const s_sceneNames[] = {"treasure", "lostcity", "wedding", "relative", "marooned",
+                                           "plunder",  "surrender", "divide", "retire"};
+
+// scene list | <name>: one event's scene, played now. Each runs inside the command until it ends (a key skips most;
+// the retirement screen runs until Exit).
+static bool CmdScene(int, char** argv, CheatOutput& out) {
+    if (_stricmp(argv[1], "list") == 0) {
+        for (int i = 0; i < CHEAT_COUNT(s_sceneNames); i++) {
+            out.Print("%s", s_sceneNames[i]);
+        }
+        return true;
+    }
+    int which = -1;
+    for (int i = 0; i < CHEAT_COUNT(s_sceneNames); i++) {
+        if (_stricmp(argv[1], s_sceneNames[i]) == 0) {
+            which = i;
+        }
+    }
+    if (which < 0) {
+        out.Print("%s: no such scene (scene list).", argv[1]);
+        return false;
+    }
+    if (!RequireNoScene(out)) {
+        return false;
+    }
+    out.Print("%s...", s_sceneNames[which]);
+    switch (which) {
+    case 0:
+        g_textFormatter.SetText("A few hours of digging uncovers buried treasure worth 1000 gold pieces!\n");
+        WordWrapToThreeLines(44);
+        PlayTreasureDigScene();
+        break;
+    case 1:
+        g_textFormatter.SetText("A thorough search of the legendary lost city reveals treasure worth over 50,000 "
+                                "gold pieces!\n");
+        WordWrapToThreeLines(32);
+        PlayLostCityScene(NULL);
+        break;
+    case 2: {
+        int city = g_lastCityVisited >= 0 && g_lastCityVisited < MAJOR_CITY_COUNT ? g_lastCityVisited : 0;
+        g_textFormatter.SetText("'I now pronounce you man and wife - you may kiss the bride.'\n");
+        WordWrapToThreeLines(40);
+        PlayWeddingScene(city, NULL, NULL);
+        break;
+    }
+    case 3:
+        PlayFoundPersonAnimationAndUpdateState(LR_Sister, -1, false);
+        break;
+    case 4:
+        // Loses the career's everything (ResetPlayer), as a lost last ship does.
+        g_textFormatter.SetText("You are washed up on a deserted island.\n");
+        WordWrapToThreeLines(40);
+        MaroonOnDesertIsland(-1);
+        break;
+    case 5:
+        ShowPlunderTest(PS_SHIP + PlunderSceneLight(), -1);
+        break;
+    case 6:
+        ShowPlunderTest(PS_SURRENDER, NAT_Spanish);
+        break;
+    case 7:
+        ShowPlunderTest(PS_DIVIDE_PLUNDER, -1);
+        break;
+    case 8:
+        ShowRetirementScreen();
+        break;
+    }
+    return true;
+}
+
 static bool CmdMonth(int argc, char** argv, CheatOutput& out) {
     if (!RequireNoScene(out)) {
         return false;
@@ -1236,6 +1359,9 @@ static const CheatCommand s_cheatCommands[] = {
     {"daughter", "<city> plain|attractive|beautiful", "sets the governor's daughter's looks", CmdDaughter, 2,
      {CNL_City, CNL_Beauty}},
     {"reveal", "<city>|all", "puts places on the map", CmdReveal, 1, {CNL_City}},
+    {"goldmusic", "list|<slot>", "Gold Music: the slots, or one slot's track now", CmdGoldMusic, 1, {}},
+    {"dock", "<city>", "at sea: enters the town's port", CmdDock, 1, {CNL_City}},
+    {"scene", "list|<name>", "plays an event's scene (scene list)", CmdScene, 1, {}},
     {"month", "[n]", "passes months through the game's monthly update", CmdMonth, 0, {}},
     {"spawn", "<type> <nation> [career]", "a ship near the fleet", CmdSpawn, 2, {CNL_ShipType, CNL_Nation, CNL_Career}},
     {"storm", "here", "moves the storm onto the fleet", CmdStorm, 1, {CNL_Here}},

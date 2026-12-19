@@ -294,6 +294,7 @@
     <ClCompile Include="src\pedia\PediaScreen.cpp" />
     <ClCompile Include="src\audio\AudioDefines.cpp" />
     <ClCompile Include="src\audio\AudioControl.cpp" />
+    <ClCompile Include="src\audio\GoldMusic.cpp" />
     <ClCompile Include="src\audio\SceneSounds.cpp" />
     <ClCompile Include="src\audio\LandBattleSounds.cpp" />
     <ClCompile Include="src\audio\TownSounds.cpp" />
@@ -459,6 +460,7 @@
     <ClInclude Include="src\audio\AudioScripts.h" />
     <ClInclude Include="src\audio\AudioSystem.h" />
     <ClInclude Include="src\audio\GameAudio.h" />
+    <ClInclude Include="src\audio\GoldMusic.h" />
     <ClInclude Include="src\audio\LandBattleSounds.h" />
     <ClInclude Include="src\audio\SceneSounds.h" />
     <ClInclude Include="src\audio\SharedSoundData.h" />

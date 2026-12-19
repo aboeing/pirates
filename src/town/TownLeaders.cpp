@@ -4,6 +4,9 @@
 
 #include "audio/AudioControl.h"
 #include "audio/GameAudio.h"
+#if defined(PIRATES_MODERN)
+#include "audio/GoldMusic.h"
+#endif
 #include "core/TextFormat.h"
 #include "core/TextWrap.h"
 #include "game/Challenge.h"
@@ -588,6 +591,9 @@ int ReceiveGiftFromDaughter(int cityIndex, int scoreLevel)
                 g_strBuffer[0] = '\0';
                 StopTownDialogSounds();
                 if (choice == MBR_CANCELLED) {
+#if defined(PIRATES_MODERN)
+                    GoldMusicSetContext(GOLD_CTX_MansionEnemy);  // the player turned her items down
+#endif
                     return 1;
                 }
                 item = items[choice];
@@ -610,6 +616,9 @@ int ReceiveGiftFromDaughter(int cityIndex, int scoreLevel)
             AddLogEvent(LE_PlayerGotItem, item, level, 0);
             g_topPirates[0].uniqueItems++;
             g_player.specialItems[item] = level + 1;
+#if defined(PIRATES_MODERN)
+            GoldMusicSetContext(GOLD_CTX_MansionReward);  // she has given an item (deferred while her own tune plays)
+#endif
             g_textFormatter.SetText("Please come back soon, I look forward to hearing more of your daring adventures.\n");
             PlayTownSceneAnimation(DAUGHTER_ANIM_FAREWELL);
             WordWrap(48, 0);

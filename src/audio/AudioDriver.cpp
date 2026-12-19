@@ -10,6 +10,9 @@
 #endif
 
 #include "audio/AudioSystem.h"
+#if defined(PIRATES_MODERN)
+#include "audio/GoldMusic.h"
+#endif
 #include "game/GameGlobals.h"
 
 #if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
@@ -287,6 +290,7 @@ bool AudioDriver::Init(int sampleRate, int bits, int channels, bool use3D) {
     }
 #if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
     fprintf(stderr, "pirates64: audio back end: %s\n", MilesActiveAudioBackend());
+    GoldMusicAudioCaptureStart();
 #endif
 #ifdef PIRATES_MODERN
     // Miles 9.x leaves the driver's 3D falloff power at 0 and divides by its square root, so every 3D sound is silent
@@ -1006,6 +1010,15 @@ bool AudioDriver::SetReverbSend(int type, int index, float send) {
         return false;
     }
     MilesSetSampleReverb(sample, send);
+    return true;
+}
+
+bool AudioDriver::SetDebugName(int type, int index, const char* name) {
+    HSAMPLE sample = RoutedSample(this, type, index);
+    if (sample == NULL || name == NULL) {
+        return false;
+    }
+    MilesDebugSetSampleName(sample, name);
     return true;
 }
 #endif

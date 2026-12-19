@@ -7,6 +7,9 @@
 #include "audio/AudioManager.h"
 #include "audio/AudioScripts.h"
 #include "audio/GameAudio.h"
+#if defined(PIRATES_MODERN)
+#include "audio/GoldMusic.h"
+#endif
 #include "game/GameGlobals.h"
 #include "game/GameTypes.h"
 
@@ -103,6 +106,9 @@ void StartMansionSounds(int governorVariant, int daughterVariant, bool newMusic)
 }
 
 void StopMansionSounds(bool stopMusic) {
+#if defined(PIRATES_MODERN)
+    GoldMusicClearContexts();
+#endif
     StopTownDialogSounds();
     if (stopMusic) {
         FadeOutTownMusic();
@@ -128,6 +134,9 @@ void StartTavernSounds(int speechVariant, int strangerVariant, bool newMusic, bo
 }
 
 void StopTavernSounds(bool stopMusic, bool restartTown) {
+#if defined(PIRATES_MODERN)
+    GoldMusicClearContexts();
+#endif
     ReleaseSound2D(&g_tavernRecruitsSpeech);
     ReleaseSound2D(&g_sceneSpeech);
     if (stopMusic) {
@@ -144,6 +153,13 @@ void StartIntroTavernSounds() {
     ForgetSound2D(&g_introTavernSound);
     g_audioManager.PushScene(AS_Opening);
     g_audioManager.QueueSoundGroup(SCAPE_Opening, -1, &g_introTavernAmbience, -1.0f);
+#if defined(PIRATES_MODERN)
+    // Gold's title started at the splash and carries on into the menu.
+    if (GoldMusicTitleIsActive()) {
+        GoldMusicTrace("menu-keep");
+        return;
+    }
+#endif
     g_audioManager.PlayMusic(true, S2D_Carib_Town_Main_Music, 100, 0, 0, true, 1.0f, false, NULL, NAT_Pirate);
 }
 
@@ -152,4 +168,7 @@ void StopIntroTavernSounds() {
     g_audioManager.StopSoundGroup(true, &g_introTavernAmbience, 1.0f);
     QueueStopAllMusic(1.0f);
     g_audioManager.PopScene(AS_Opening);
+#if defined(PIRATES_MODERN)
+    GoldMusicEndTitlePhase();
+#endif
 }

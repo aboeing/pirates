@@ -7,6 +7,7 @@
 #include "audio/AudioManager.h"
 #include "audio/AudioScripts.h"
 #include "audio/GameAudio.h"
+#include "audio/GoldMusic.h"
 #include "battle/BattleSetup.h"
 #include "core/Angles.h"
 #include "core/String.h"
@@ -89,6 +90,10 @@ void ShowRetirementScreen()
     int lastHover = -1;
     SortTopPirates();
     QueueStopAllMusic(0);
+#if defined(PIRATES_MODERN)
+    // Gold Music: the screen plays the town theme's cue, which is Gold's ENDGAME while this is on.
+    GoldMusicSetEndGame(true);
+#endif
     PushScreenState(s_retireScreenId);
     PushWorldLightsOn();
     bool wasPaused = (g_gameFlags >> 2) & 1;
@@ -433,6 +438,10 @@ void ShowRetirementScreen()
             g_audioManager.PopScene(AS_Carib);
             g_audioManager.PushScene(AS_Mansion);
             g_audioManager.LoadSoundContext(SC_MansionGov, nation);
+#if defined(PIRATES_MODERN)
+            // The replayed study keeps the town tunes, not the endgame's.
+            GoldMusicSetEndGame(false);
+#endif
             QueuePlayMusic(S2D_Carib_Town_Main_Music, true, 1.0f, false, -1, -1, -1, NULL, nation);
             ShowMessageBox(g_hudWidth / 12, g_hudHeight / 16, "", 0, MESSAGE_BOX_NO_TIMEOUT,
                            (MessageBoxSceneFn)DrawTownScene, NULL, -1, false, false);
@@ -440,6 +449,9 @@ void ShowRetirementScreen()
             QueueStopAllMusic(1.0f);
             g_audioManager.PopScene(AS_Mansion);
             g_audioManager.PushScene(AS_Carib);
+#if defined(PIRATES_MODERN)
+            GoldMusicSetEndGame(true);
+#endif
             EndTownScene();
             PopScreenState();
             g_cityStats[*city].nation = savedNation;
@@ -647,4 +659,7 @@ void ShowRetirementScreen()
     RestoreWorldLights();
     PopScreenState();
     QueueStopAllMusic(0);
+#if defined(PIRATES_MODERN)
+    GoldMusicSetEndGame(false);
+#endif
 }

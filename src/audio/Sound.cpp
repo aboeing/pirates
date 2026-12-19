@@ -10,6 +10,7 @@
 #include "audio/AudioScripts.h"
 #endif
 #include "audio/AudioSystem.h"
+#include "audio/GoldMusic.h"
 #include "audio/SharedSoundData.h"
 #include "core/MathUtil.h"
 #include "game/GameGlobals.h"
@@ -68,6 +69,9 @@ static int CheckReportedPosition(int position, unsigned int clock) {
 #endif
 
 bool MusicPlayer::StopAll() {
+#if defined(PIRATES_MODERN)
+    GoldMusicLog("music-stopall", "via=MusicPlayer::StopAll fade=0 cur=%d next=%d", m_current.soundId, m_next.soundId);
+#endif
     if (IsLive(&m_current)) {
         if (m_current.sound != NULL) {
             m_current.sound->Stop(true);
@@ -96,6 +100,20 @@ void MusicPlayer::Update() {
             m_taperEnd = 0.0f;
         }
     }
+#if defined(PIRATES_MODERN)
+    // One-off tunes play on g_musicSound beside this player, which the 2004 game left running underneath; Gold's
+    // town tune drowned them out, so this player is silent while a Gold file plays there.
+    bool goldSting = g_goldMusic != 0 && g_bMusicPlaying && g_musicSound != NULL && g_musicSound != m_current.sound &&
+                     g_musicSound->m_goldFile;
+    if (goldSting != m_goldMuted) {
+        m_goldMuted = goldSting;
+        GoldMusicLog("music-mute", "state=%s sting=%s", goldSting ? "on" : "off",
+                     goldSting ? g_musicSound->m_traceName : "-");
+        SetVolumeScale(goldSting ? 0.0f : m_volume);
+    } else if (goldSting) {
+        SetVolumeScale(0.0f);  // a track the player starts during the tune stays silent too
+    }
+#endif
 }
 
 bool MusicPlayer::Play(int script, float volume, float pan, int pitch, bool loop, float fadeTime, bool fullFadeOut,
@@ -115,6 +133,32 @@ bool MusicPlayer::Play(int script, float volume, float pan, int pitch, bool loop
     if (volume == -1.0f) {
         volume = (row->minVolume + RandomBelow(&g_audioRandomSeed, row->maxVolume - row->minVolume)) * 0.01f;
     }
+#if defined(PIRATES_MODERN)
+    // Cut rather than cross-fade when either track is a Gold file: the town cues carry the old track's position
+    // into the new one, which started unrelated recordings part-way in, and the script's random fade-in volume made
+    // them hard to hear.
+    bool goldNew = GoldMusicClaimsCue(row->soundId);
+    bool goldOld = m_current.sound != NULL && m_current.sound->m_goldFile;
+    if (g_goldMusic != 0 && (goldNew || goldOld)) {
+        GoldMusicLog("music-cut", "script=%d sound=%d goldNew=%d goldOld=%d old=%d", script, row->soundId,
+                     goldNew ? 1 : 0, goldOld ? 1 : 0, m_current.soundId);
+        if (IsLive(&m_next)) {
+            if (m_next.sound != NULL) {
+                m_next.sound->Stop(true);
+            }
+            m_next.Reset();
+        }
+        if (IsLive(&m_current)) {
+            if (m_current.sound != NULL) {
+                m_current.sound->Stop(true);
+            }
+            m_current.Reset();
+        }
+        if (goldNew) {
+            volume = 1.0f;
+        }
+    }
+#endif
     float fadeIn;
     if (fullFadeOut) {
         fadeIn = fadeTime * 0.5f;
@@ -185,6 +229,10 @@ bool MusicPlayer::Play(int script, float volume, float pan, int pitch, bool loop
 }
 
 bool MusicPlayer::Stop(float fadeTime) {
+#if defined(PIRATES_MODERN)
+    GoldMusicLog("music-stopall", "via=MusicPlayer::Stop fade=%.2f cur=%d next=%d", fadeTime, m_current.soundId,
+                 m_next.soundId);
+#endif
     if (IsLive(&m_next)) {
         if (!(fadeTime > 0.0f)) {
             if (m_next.sound != NULL) {
@@ -209,6 +257,10 @@ bool MusicPlayer::Stop(float fadeTime) {
 }
 
 void MusicPlayer::StopSound(int soundId, float fadeTime) {
+#if defined(PIRATES_MODERN)
+    GoldMusicLog("music-stopall", "via=MusicPlayer::StopSound sound=%d fade=%.2f cur=%d next=%d", soundId, fadeTime,
+                 m_current.soundId, m_next.soundId);
+#endif
     if (IsLive(&m_next) && m_next.soundId == soundId) {
         if (m_next.sound != NULL) {
             m_next.sound->Stop(true);
@@ -686,9 +738,32 @@ bool Sound2D::Open(const char* name) {
     }
     if (name == NULL) {
         strcpy(fileName, g_audioSystem.GetSoundDefine(m_params.soundId)->filename);
+#if defined(PIRATES_MODERN)
+        // The one place a cue's sound file is named. Traced before the copy so both names show.
+        const char* goldName = GoldMusicResolveFilename(m_params.soundId, fileName, true);
+        GoldMusicTraceOpen(m_params.soundId, fileName, goldName);
+        GoldMusicNoteOpened(this);
+        m_goldFile = goldName != fileName;
+        if (m_goldFile) {
+            strcpy(fileName, goldName);
+            // One file, not a numbered set: no variant search.
+            m_params.variant = 0;
+        }
+#endif
     } else {
         strcpy(fileName, name);
+#if defined(PIRATES_MODERN)
+        m_goldFile = false;
+#endif
     }
+#if defined(PIRATES_MODERN)
+    // The tail of the name when it does not fit.
+    {
+        size_t nameLength = strlen(fileName);
+        snprintf(m_traceName, sizeof(m_traceName), "%s",
+                 nameLength >= sizeof(m_traceName) ? fileName + nameLength - (sizeof(m_traceName) - 1) : fileName);
+    }
+#endif
     if (m_params.variant == -2) {
         m_params.variant = RandomBelow(&g_audioRandomSeed, CountSoundVariants(fileName));
     } else if (m_params.variant == -1) {
@@ -696,6 +771,10 @@ bool Sound2D::Open(const char* name) {
     }
     m_data = g_audioSystem.AcquireSoundData(m_params.soundId, &m_params.variant);
     if (m_data == NULL) {
+#if defined(PIRATES_MODERN)
+        GoldMusicLog("s2d-fail", "why=nodata id=%d file=%s variant=%d", m_params.soundId, m_traceName,
+                     m_params.variant);
+#endif
         return false;
     }
     if (m_data->IsStreamed()) {
@@ -709,8 +788,18 @@ bool Sound2D::Open(const char* name) {
         isMp3 = true;
     }
     if (!m_params.streamed && !OpenSample(isMp3)) {
+#if defined(PIRATES_MODERN)
+        GoldMusicLog("s2d-fail", "why=sample id=%d file=%s variant=%d", m_params.soundId, m_traceName,
+                     m_params.variant);
+#endif
         return false;
     }
+#if defined(PIRATES_MODERN) && (defined(PIRATES_LINUX) || defined(PIRATES_MACOS))
+    // A stream is named by the mixer when it opens.
+    if (!m_params.streamed) {
+        g_audioSystem.m_driver->SetDebugName(GetDriverType(), GetDriverHandle(), m_traceName);
+    }
+#endif
     g_audioSystem.m_driver->GetPlaybackRate(GetDriverType(), GetDriverHandle(), &m_params.settings.baseRate);
     g_audioSystem.AddSound2D(this);
     ApplyScript();
@@ -724,6 +813,13 @@ bool Sound2D::Open(const char* name) {
     m_params.settings.volume = volume;
     SetPitch(m_params.settings.pitch);
     m_initialised = true;
+#if defined(PIRATES_MODERN)
+    // Every stream, so a leaked or doubled one shows (paired with s2d-release by ptr).
+    if (m_params.streamed) {
+        GoldMusicLog("s2d-open", "ptr=%p id=%d file=%s variant=%d stream=%d", (void*)this, m_params.soundId,
+                     m_traceName, m_params.variant, m_stream);
+    }
+#endif
     return true;
 }
 
@@ -731,6 +827,13 @@ bool Sound2D::Shutdown() {
     if (!GetAudioSystem().IsInitialised() || !m_initialised) {
         return false;
     }
+#if defined(PIRATES_MODERN)
+    GoldMusicNoteReleased(this);
+    if (m_params.streamed) {
+        GoldMusicLog("s2d-release", "ptr=%p id=%d file=%s stream=%d", (void*)this, m_params.soundId, m_traceName,
+                     m_stream);
+    }
+#endif
     g_audioSystem.m_driver->Close(GetDriverType(), GetDriverHandle());
     g_audioSystem.ReleaseSoundData(m_params.soundId, m_data);
     m_sample = -1;
@@ -805,6 +908,16 @@ bool Sound2D::Restart() {
 }
 
 void Sound2D::Stop(bool finished) {
+#if defined(PIRATES_MODERN)
+    if (m_params.streamed) {
+        // A fade that ran out stops it through here (UpdateFadeVolumes).
+        if (m_params.settings.fade.state == SoundFade::SFS_OutDone) {
+            GoldMusicLog("s2d-fadeout", "ptr=%p id=%d file=%s phase=done", (void*)this, m_params.soundId, m_traceName);
+        }
+        GoldMusicLog("s2d-stop", "ptr=%p id=%d file=%s finished=%d wasFinished=%d", (void*)this, m_params.soundId,
+                     m_traceName, finished ? 1 : 0, m_params.finished ? 1 : 0);
+    }
+#endif
     m_params.finished = finished;
     if (finished && m_params.streamed && m_data != NULL) {
         m_data->Release();
@@ -890,6 +1003,12 @@ bool Sound2D::GetVolume(float* volume) {
 
 float Sound2D::GetMixVolume() {
     float volume = m_params.settings.volumeScale * m_params.settings.volume;
+#if defined(PIRATES_MODERN)
+    // The loudness-matched Gold tracks are hotter than the 2004 music the effects were balanced against.
+    if (m_goldFile) {
+        volume *= g_goldMusicGain;
+    }
+#endif
     if (m_params.script != NULL) {
         int channel = m_params.script->soundType;
         if (channel >= 0 && channel < g_audioSystem.m_channelCount) {
@@ -1061,6 +1180,12 @@ bool Sound2D::FadeOut(float time, float start, float paused, float level) {
     fade.from = level;
     fade.to = 0.0f;
     fade.sound = this;
+#if defined(PIRATES_MODERN)
+    if (m_params.streamed) {
+        GoldMusicLog("s2d-fadeout", "ptr=%p id=%d file=%s phase=begin dur=%.2f from=%.2f", (void*)this,
+                     m_params.soundId, m_traceName, time, level);
+    }
+#endif
     return true;
 }
 

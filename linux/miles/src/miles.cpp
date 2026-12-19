@@ -14,6 +14,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "capture.h"
 #include "decoder.h"
 #include "hrtf.h"
 #include "miles_internal.h"
@@ -72,6 +73,9 @@ struct _SAMPLE {
     S32 loopCount = 1;  // plays left, this one included; 0 is for ever
     S32 rate = 22050;
     AILSAMPLECB onEnd = NULL;
+    // For the debug capture (capture.h): the sound's file name, and whether it ended since the last line listed it.
+    char debugName[milescapture::NAME_CHARS] = "";
+    bool endedSinceSnapshot = false;
 
     bool is3D = false;
     Vec3 position = {0, 0, 0};
@@ -242,6 +246,22 @@ void InitSample(HSAMPLE s) {
     delete s->decoder;
     *s = _SAMPLE();
     s->status = SMP_DONE;
+}
+
+// The capture's name of a voice: the file's own name, with nothing in it that would split a line.
+void SetDebugName(HSAMPLE s, const char* name) {
+    const char* base = name;
+    for (const char* p = name; *p != 0; p++) {
+        if (*p == '/' || *p == '\\') {
+            base = p + 1;
+        }
+    }
+    size_t n = 0;
+    for (; base[n] != 0 && n < sizeof(s->debugName) - 1; n++) {
+        unsigned char c = (unsigned char)base[n];
+        s->debugName[n] = c <= ' ' || c == '|' || c == '{' || c == '}' ? '_' : (char)c;
+    }
+    s->debugName[n] = 0;
 }
 
 void SeekSample(HSAMPLE s, uint64_t frame) {
@@ -721,6 +741,7 @@ void Mix(_DIG_DRIVER* dig, float* out, int frames, milesspatial::Block* spatial 
                                           : MixVoice(dig, s, out, frames);
         if (reachedEnd) {
             s->status = SMP_DONE;
+            s->endedSinceSnapshot = true;
             ended[endedCount++] = s;
         }
     }
@@ -758,9 +779,62 @@ void Mix(_DIG_DRIVER* dig, float* out, int frames, milesspatial::Block* spatial 
     }
 }
 
-// The spatial back end's cycle: the same mix, into its block.
+// The voices of a capture line (capture.h): the playing and paused ones, and those that ended since the last line.
+// Under the Miles lock, taken here (the mixer thread takes it for every mix).
+int SnapshotVoices(milescapture::Voice* out, int max, int* total) {
+    Miles& m = State();
+    Lock lock(m.mutex);
+    int listed = 0;
+    int count = 0;
+    for (int i = 0; i < MAX_SAMPLES; i++) {
+        HSAMPLE s = &m.samples[i];
+        if (s->decoder == NULL) {
+            continue;
+        }
+        int state;
+        if (s->status == SMP_PLAYING) {
+            state = milescapture::VOICE_PLAYING;
+        } else if (s->status == SMP_STOPPED) {
+            state = milescapture::VOICE_PAUSED;
+        } else if (s->status == SMP_DONE && s->endedSinceSnapshot) {
+            state = milescapture::VOICE_DONE;
+        } else {
+            continue;
+        }
+        s->endedSinceSnapshot = false;
+        count++;
+        if (listed < max) {
+            milescapture::Voice& v = out[listed++];
+            memcpy(v.name, s->debugName, sizeof(v.name));
+            v.pos = PlayedFrame(s);
+            v.volume = s->volume;
+            v.pan = s->pan;
+            v.state = state;
+        }
+    }
+    for (MilesPcmVoice* voice : m.pcmVoices) {
+        if (!voice->started) {
+            continue;
+        }
+        count++;
+        if (listed < max) {
+            milescapture::Voice& v = out[listed++];
+            snprintf(v.name, sizeof(v.name), "pcm-voice");
+            v.pos = voice->readFrame;
+            v.volume = voice->gain;
+            v.pan = 0.5f;
+            v.state = milescapture::VOICE_PLAYING;
+        }
+    }
+    *total = count;
+    return listed;
+}
+
+// The spatial back end's cycle: the same mix, into its block. (Capture: only the stereo the back end is given; the
+// voices it renders from their directions are not in it.)
 void SpatialRender(void* user, milesspatial::Block* block) {
     Mix((_DIG_DRIVER*)user, block->stereo, block->frames, block);
+    milescapture::Push(block->stereo, block->frames);
 }
 
 // The last thing before the device, after SDL has converted the mix to the device's rate: saturates to full scale
@@ -816,6 +890,7 @@ void SDLCALL AudioCallback(void* userdata, SDL_AudioStream* stream, int addition
         } else {
             Mix(dig, block, count);
         }
+        milescapture::Push(block, count);
         SDL_PutAudioStreamData(stream, block, count * (int)(2 * sizeof(float)));
         frames -= count;
     }
@@ -984,6 +1059,30 @@ void MilesSetSampleAmbience(HSAMPLE sample, int on) {
     if (IsLive(sample)) {
         sample->ambience = on != 0;
     }
+}
+
+void MilesDebugSetSampleName(HSAMPLE sample, const char* name) {
+    Lock lock(State().mutex);
+    if (IsLive(sample) && name != NULL) {
+        SetDebugName(sample, name);
+    }
+}
+
+void MilesDebugSetCaptureClock(int (*clock)(void)) {
+    milescapture::SetClock(clock);
+}
+
+bool MilesDebugStartCapture(const char* directory) {
+    Miles& m = State();
+    int rate;
+    {
+        Lock lock(m.mutex);
+        if (m.driver == NULL) {
+            return false;
+        }
+        rate = m.driver->rate;
+    }
+    return milescapture::Start(directory, rate, SnapshotVoices);
 }
 
 MilesPcmVoice* MilesPcmOpen(void* digitalDriver, int* rate) {
@@ -1198,6 +1297,8 @@ void AILCALL AIL_close_digital_driver(HDIGDRIVER dig) {
         SDL_DestroyAudioStream(dig->output);
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
     }
+    // No callback pushes any more: flush the capture.
+    milescapture::Stop();
     delete dig;
 }
 
@@ -1327,6 +1428,7 @@ void AILCALL AIL_end_sample(HSAMPLE S) {
         return;
     }
     S->status = SMP_DONE;
+    S->endedSinceSnapshot = true;
     if (S->onEnd != NULL) {
         S->onEnd(S);
     }
@@ -1454,6 +1556,7 @@ HSTREAM AILCALL AIL_open_stream(HDIGDRIVER dig, char const* filename, S32 stream
         return NULL;
     }
     sample->rate = sample->decoder->rate;
+    SetDebugName(sample, filename);
     _STREAM* stream = new _STREAM;
     stream->sample = sample;
     stream->started = false;

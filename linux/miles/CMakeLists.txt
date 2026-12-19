@@ -1,6 +1,6 @@
 # The Miles Sound System calls the game makes, as a software mixer on an SDL3 audio stream. The game includes
 # include/mss.h in place of RAD's.
-add_library(miles STATIC src/miles.cpp src/decoder.cpp src/hrtf.cpp)
+add_library(miles STATIC src/miles.cpp src/capture.cpp src/decoder.cpp src/hrtf.cpp)
 target_include_directories(miles PRIVATE include third_party)
 target_link_libraries(miles PRIVATE win_compat)
 

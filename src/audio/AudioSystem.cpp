@@ -11,6 +11,7 @@
 #include <stdarg.h>
 #include <string.h>
 
+#include "audio/GoldMusic.h"
 #include "core/AssetIndex.h"
 #include "core/FileStream.h"
 #include "game/GameGlobals.h"
@@ -242,6 +243,9 @@ void AudioSystem::Update() {
     UpdateSounds3D(elapsed);
     DestroyFinishedSounds();
     FreeUnloadedSoundData();
+#if defined(PIRATES_MODERN)
+    GoldMusicSnapshot();  // after the finished ones are gone, so it lists what is really live
+#endif
     m_driver->Update(elapsed);
 }
 
@@ -276,7 +280,15 @@ SharedSoundData* AudioSystem::AcquireSoundData(int soundId, int* offset) {
         m_loadedSounds.back()->AddRef();
         return m_loadedSounds.back();
     }
-    if (IsLoadType(soundId, SLT_Streamed)) {
+#if defined(PIRATES_MODERN)
+    // Gold Music's file is one mp3 on disk outside the asset index, so a cue it claims (a one-shot sting that the
+    // 2004 game loads from memory as .wav) is streamed whatever its define says. Checked before the loaded list
+    // so a preloaded vanilla copy is never handed out for it.
+    bool goldStreamed = GoldMusicClaimsCue(soundId);
+#else
+    bool goldStreamed = false;
+#endif
+    if (IsLoadType(soundId, SLT_Streamed) || goldStreamed) {
         SharedSoundData* data;
         if (GetAudioSystem().CreateSoundData(&data) && data->Init(soundId, SLT_Streamed, *offset, NULL)) {
             data->AddRef();
@@ -286,6 +298,12 @@ SharedSoundData* AudioSystem::AcquireSoundData(int soundId, int* offset) {
     }
     for (std::vector<SharedSoundData*>::iterator it = m_loadedSounds.begin(); it != m_loadedSounds.end(); ++it) {
         if (soundId == (*it)->GetSoundId()) {
+#if defined(PIRATES_MODERN)
+            // A Gold stream of this cue (left until unloaded) is not the memory copy a non-streamed define wants.
+            if ((*it)->IsStreamed() && !IsLoadType(soundId, SLT_Streamed)) {
+                continue;
+            }
+#endif
             if (*offset >= (*it)->m_memory.variantCount) {
                 *offset = 0;
             }
@@ -317,7 +335,13 @@ bool AudioSystem::ReleaseSoundData(int soundId, SharedSoundData* data) {
     if (data == NULL) {
         return false;
     }
-    if (soundId != -2 && !IsLoadType(soundId, SLT_Streamed)) {
+#if defined(PIRATES_MODERN)
+    // By what was loaded, not by the define: a Gold-claimed cue is streamed whatever its define says.
+    bool memoryCopy = soundId != -2 && !data->IsStreamed();
+#else
+    bool memoryCopy = soundId != -2 && !IsLoadType(soundId, SLT_Streamed);
+#endif
+    if (memoryCopy) {
         data->Release();
         if (data->GetRefCount() > 0) {
             return true;
@@ -700,6 +724,9 @@ bool AudioSystem::PlayMusic(int script, float volume, float pan, int pitch, bool
     if (!CheckInitialised()) {
         return false;
     }
+#if defined(PIRATES_MODERN)
+    GoldMusicLogPlay("AudioSystem::PlayMusic", script, volume, variant, loop, fadeTime);
+#endif
     return m_music.Play(script, volume, pan, pitch, loop, fadeTime, fullFadeOut, handle, variant, false, false);
 }
 
@@ -709,8 +736,14 @@ bool AudioSystem::PlayMusicIfIdle(int script, float volume, float pan, int pitch
         return false;
     }
     if (m_music.IsPlaying()) {
+#if defined(PIRATES_MODERN)
+        GoldMusicLog("music-play", "via=AudioSystem::PlayMusicIfIdle script=%d skipped=1", script);
+#endif
         return false;
     }
+#if defined(PIRATES_MODERN)
+    GoldMusicLogPlay("AudioSystem::PlayMusicIfIdle", script, volume, variant, loop, fadeTime);
+#endif
     return m_music.Play(script, volume, pan, pitch, loop, fadeTime, fullFadeOut, handle, variant, false, false);
 }
 

@@ -17,6 +17,7 @@
 #include "audio/AudioScripts.h"
 #include "audio/AudioSystem.h"
 #include "audio/GameAudio.h"
+#include "audio/GoldMusic.h"
 #include "core/AssetIndex.h"
 #include "core/FileStream.h"
 #include "core/IniFile.h"
@@ -172,6 +173,10 @@ enum {
     DEBUG_KEY_LOAD_PEDIA_TITLES = 'O' - '@',
     DEBUG_KEY_VOICE_STATS = 'S' - '@',
     DEBUG_KEY_BUILD_VERSION = 'V' - '@',
+#ifdef PIRATES_MODERN
+    // One line in audio/GoldMusic.h's music-trace.log: what is playing, from which file, how far in.
+    DEBUG_KEY_MUSIC_TRACE = 'M' - '@',
+#endif
 };
 
 const int DEBUG_TEXT_SIZE = 100;
@@ -1915,6 +1920,10 @@ int GetRawInput(const char* inputType) {
                 g_pAdvancedLighting->LoadSettings("Data\\AdvancedLighting.ini", "GLOBAL");
             } else if (typed == DEBUG_KEY_LOAD_PEDIA_TITLES) {
                 g_pedia.LoadTitles();
+#ifdef PIRATES_MODERN
+            } else if (typed == DEBUG_KEY_MUSIC_TRACE) {
+                GoldMusicTrace("key");
+#endif
             }
         }
         if (gamepadKey != 0) {

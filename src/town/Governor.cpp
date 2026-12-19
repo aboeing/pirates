@@ -4,6 +4,9 @@
 #include <string.h>
 
 #include "audio/GameAudio.h"
+#if defined(PIRATES_MODERN)
+#include "audio/GoldMusic.h"
+#endif
 #include "audio/TownSounds.h"
 #include "core/Angles.h"
 #include "core/TextFormat.h"
@@ -252,6 +255,18 @@ void SpeakToLeader(int cityIndex)
     g_tavernHighlightMask = 0;
     SetTownSceneText("", 1);
     BeginTownScene(TOWN_SCENE_MANSION, cityIndex);
+#if defined(PIRATES_MODERN)
+    // Hostile governor: the player's nation at war with the town's, or crown and town favour together below zero.
+    // The mansion has no gate, so this is the only place a hostile governor is known.
+    {
+        int allegiance = g_player.allegiance;
+        bool atWar = allegiance >= NAT_Spanish && allegiance <= NAT_Dutch && allegiance != stats.nation &&
+                     RelationOf(stats.nation, allegiance) == WP_War;
+        if (atWar || g_player.favorWithNations[stats.nation] + town.playerFavor < 0) {
+            GoldMusicSetContext(GOLD_CTX_MansionEnemy);
+        }
+    }
+#endif
     int farewell;
     int atWarMask;
     int enemies;
@@ -268,6 +283,9 @@ void SpeakToLeader(int cityIndex)
 #endif
 
     if (romance == RP_Rescued) {
+#if defined(PIRATES_MODERN)
+        GoldMusicSetContext(GOLD_CTX_MansionDaughter);  // ends at sayFarewell
+#endif
         PlayTownSceneAnimation(GOVERNOR_ANIM_RESCUED);
         g_textFormatter.SetText("'Father, brave @RANK @PCNAME has rescued me from the evil Colonel Mendoza!'\n",
                           RankWith(stats.nation), g_playerName);
@@ -491,6 +509,9 @@ void SpeakToLeader(int cityIndex)
                 }
             }
             strcat(g_strBuffer, "\n");
+#if defined(PIRATES_MODERN)
+            GoldMusicSetContext(GOLD_CTX_MansionReward);  // praised for deeds
+#endif
             PlayTownSceneAnimation(GOVERNOR_ANIM_CONGRATS);
             WordWrap(52, 0);
             g_pendingScreenFlash = s_governorBoxAnchor;
@@ -598,6 +619,9 @@ void SpeakToLeader(int cityIndex)
             int choice = ShowGovernorBox(g_hudWidth / 12, g_hudHeight / 16, MESSAGE_BOX_NO_TIMEOUT);
             StopTownDialogSounds();
             if (choice != LETTER_CHOICE_PASS) {
+#if defined(PIRATES_MODERN)
+                GoldMusicSetContext(GOLD_CTX_MansionReward);  // a letter of marque
+#endif
                 g_player.stock[GT_Gold] -= cost;
                 g_player.promotions[stats.nation]++;
                 if (g_difficulty == DIF_Apprentice) {
@@ -609,6 +633,11 @@ void SpeakToLeader(int cityIndex)
                     AddLogEvent(LE_PlayerGotPromoted, stats.nation << 4 | RankWith(stats.nation), 0, 0);
                 }
             }
+#if defined(PIRATES_MODERN)
+            else {
+                GoldMusicSetContext(GOLD_CTX_MansionEnemy);  // "I'll pass": the letter refused
+            }
+#endif
         }
         goto nearestEnemy;
     }
@@ -638,6 +667,9 @@ void SpeakToLeader(int cityIndex)
             g_player.allegiance = stats.nation;
         }
         stats.flags = (eCityFlags)(stats.flags | CF_PromotedThisVisit);
+#if defined(PIRATES_MODERN)
+        GoldMusicSetContext(GOLD_CTX_MansionReward);  // a promotion
+#endif
         PlayTownSceneAnimation(RankWith(stats.nation) > R_LetterOfMarque ? GOVERNOR_ANIM_PROMOTE : GOVERNOR_ANIM_LETTER);
         WordWrap(48, 0);
         if (g_player.stock[GT_Gold] >= 0) {
@@ -658,6 +690,9 @@ grantEstate:
                               standing * s_governorAcresPerFavor);
         }
         town.playerEstate += standing;
+#if defined(PIRATES_MODERN)
+        GoldMusicSetContext(GOLD_CTX_MansionReward);  // land
+#endif
         PlayTownSceneAnimation(GOVERNOR_ANIM_AT_PEACE);
         WordWrap(48, 0);
         g_pendingScreenFlash = s_governorBoxAnchor;
@@ -691,6 +726,11 @@ nearestEnemy:
             g_player.allegiance = stats.nation;
             RedressTownScenePlayer(cityIndex, -1);
         }
+#if defined(PIRATES_MODERN)
+        else {
+            GoldMusicSetContext(GOLD_CTX_MansionEnemy);  // "Perhaps another time": the pledge refused
+        }
+#endif
         StopTownDialogSounds();
     }
 #endif
@@ -807,8 +847,16 @@ fencingMaster:
             RestoreTownCamera();
             StartGovernorSceneSounds(true);
             QueuePlayMusic(S2D_Carib_Town_GovMansion_Music, true, s_governorMusicFade, true, -1, -1, -1, NULL, g_townMusicVariant);
+#if defined(PIRATES_MODERN)
+            GoldMusicRestoreContexts();  // StopMansionSounds cleared the contexts
+#endif
             g_gameFlags &= ~GF_Practice;
         }
+#if defined(PIRATES_MODERN)
+        else {
+            GoldMusicSetContext(GOLD_CTX_MansionEnemy);  // "it is but a scratch": the practice refused
+        }
+#endif
         g_gameFlags &= ~GF_LostDuel;
     }
 
@@ -828,6 +876,9 @@ fencingMaster:
         g_player.specialItems[IT_StylishHat] < beauty) {
         goto governorBusiness;
     }
+#if defined(PIRATES_MODERN)
+    GoldMusicSetContext(GOLD_CTX_MansionDaughter);  // ends at governorBusiness / sayFarewell
+#endif
     PlayTownSceneAnimation(DAUGHTER_ANIM_ENTERS);
     if (romance == RP_None || romance == RP_DancedWellAgain || (stats.flags & CF_MarriedDaughter)) {
         // The ball.
@@ -898,6 +949,9 @@ fencingMaster:
             StopMansionSounds(true);
             int score = Dance(beauty, TRUE, cityIndex);
             StartGovernorSceneSounds(true);
+#if defined(PIRATES_MODERN)
+            GoldMusicRestoreContexts();  // StopMansionSounds cleared the contexts
+#endif
             if (g_townSceneModelChoice == TOWN_SCENE_TAVERN) {
                 g_townSceneModel0->SetLitNode(g_spActorRoot);
             }
@@ -945,6 +999,9 @@ fencingMaster:
                 StopTownDialogSounds();
             }
         } else if (choice == BALL_CHOICE_RETREAT) {
+#if defined(PIRATES_MODERN)
+            GoldMusicSetContext(GOLD_CTX_MansionEnemy);  // the dance refused (starts once she has left, at sayFarewell)
+#endif
             PlayTownSceneAnimation(DAUGHTER_ANIM_BALL_REFUSED);
             g_strBuffer[0] = '\0';
             g_sceneEndsBoxWait = 1;
@@ -1042,6 +1099,9 @@ fencingMaster:
         int choice = ShowGovernorBox(g_hudWidth / 8, s_governorDaughterTop, MESSAGE_BOX_NO_TIMEOUT);
         StopTownDialogSounds();
         if (choice != SUITOR_CHOICE_FIGHT) {
+#if defined(PIRATES_MODERN)
+            GoldMusicSetContext(GOLD_CTX_MansionEnemy);  // "I forgot my sword": the duel refused
+#endif
             PlayTownSceneAnimation(DAUGHTER_ANIM_DUEL_REFUSED);
             g_strBuffer[0] = '\0';
             g_sceneEndsBoxWait = 1;
@@ -1070,6 +1130,9 @@ fencingMaster:
         PushTownScreenState();
         StartGovernorSceneSounds(true);
         QueuePlayMusic(S2D_Carib_Town_GovMansion_Music, true, s_governorMusicFade, true, -1, -1, -1, NULL, g_townMusicVariant);
+#if defined(PIRATES_MODERN)
+        GoldMusicRestoreContexts();  // StopMansionSounds cleared the contexts
+#endif
         AddLogEvent(LE_PlayerDueledSuitor, cityIndex, 0, 0);
         if (outcome.wonLost != DO_Won) {
             g_textFormatter.SetText("'My my, @RANK @PCNAME, I trust you are not seriously injured. ", RankWith(stats.nation),
@@ -1098,6 +1161,9 @@ fencingMaster:
             StopTownDialogSounds();
             animation = GOVERNOR_ANIM_RESCUE_ACCEPT;
         } else {
+#if defined(PIRATES_MODERN)
+            GoldMusicSetContext(GOLD_CTX_MansionEnemy);  // Mendoza's rescue mission refused
+#endif
             StopTownDialogSounds();
             animation = GOVERNOR_ANIM_RESCUE_DECLINE;
         }
@@ -1180,6 +1246,9 @@ fencingMaster:
             ShowGovernorBox(g_hudWidth / 8, s_governorDaughterTop, s_governorWeddingTimeout);
             StopTownDialogSounds();
             stats.flags = (eCityFlags)(stats.flags | CF_DeclinedMarriage);
+#if defined(PIRATES_MODERN)
+            GoldMusicSetContext(GOLD_CTX_MansionEnemy);  // "Sorry, got to run": the proposal declined
+#endif
             g_sceneEndsBoxWait = 0;
         }
         farewell = GOVERNOR_FAREWELL_NONE;
@@ -1192,6 +1261,9 @@ fencingMaster:
     farewell = GOVERNOR_FAREWELL_DAUGHTER;
 
 governorBusiness:
+#if defined(PIRATES_MODERN)
+    GoldMusicEndContext(GOLD_CTX_MansionDaughter, true);  // she has gone: Reward/Enemy if set, else the base theme
+#endif
     // The nation's errand under way, or a new one: an ultimatum or an offer of peace to a nearby colony.
     PlayTownSceneAnimation(GOVERNOR_ANIM_MAP);
     if (town.escortOrAttackMission > 0) {
@@ -1259,11 +1331,19 @@ governorBusiness:
             if (ShowGovernorBox(g_hudWidth / 5, s_governorDaughterTop, MESSAGE_BOX_NO_TIMEOUT) == ESCORT_CHOICE_ESCORT) {
                 g_ships[shipIndex].flags = (eShipFlags)(g_ships[shipIndex].flags | SF_FollowingPlayer);
             }
+#if defined(PIRATES_MODERN)
+            else {
+                GoldMusicSetContext(GOLD_CTX_MansionEnemy);  // the escort mission refused
+            }
+#endif
             StopTownDialogSounds();
         }
     }
 
 sayFarewell:
+#if defined(PIRATES_MODERN)
+    GoldMusicEndContext(GOLD_CTX_MansionDaughter, true);
+#endif
     {
         g_pendingScreenFlash = s_governorBoxAnchor;
         const char* format;

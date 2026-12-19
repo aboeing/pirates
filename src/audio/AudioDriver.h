@@ -246,6 +246,9 @@ public:
     // of it goes to the reverb (before the scene's amount). Set after every open: a loaded voice starts with neither.
     bool SetAmbience2D(int type, int index, bool bed);
     bool SetReverbSend(int type, int index, float send);
+    // The name audio-levels.log gives the voice (the file; a path is cut to its last part). A stream is named by its
+    // open.
+    bool SetDebugName(int type, int index, const char* name);
 #endif
     virtual void Reset();
     virtual bool CountVoices();

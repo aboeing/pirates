@@ -6,6 +6,7 @@
 #include "audio/AudioControl.h"
 #include "audio/AudioManager.h"
 #include "audio/GameAudio.h"
+#include "audio/GoldMusic.h"
 #include "audio/TownSounds.h"
 #include "core/Angles.h"
 #include "core/MathUtil.h"
@@ -424,6 +425,12 @@ bool DivideLoot()
         g_pendingScreenFlash = s_townPlunderAnchor;
         if (ShowPlunderBox(MESSAGE_BOX_NO_TIMEOUT) != PLUNDER_CHOICE_DIVIDE) {
             EndPlunderScene();
+#if defined(PIRATES_MODERN)
+            if (g_goldMusic != 0 && g_bMusicPlaying) {  // the offer's Gold tune; "divide later" ends it
+                ReleaseSound2D(&g_musicSound);
+                g_bMusicPlaying = 0;
+            }
+#endif
             return false;
         }
 #ifdef PIRATES_MODERN

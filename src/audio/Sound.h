@@ -243,6 +243,10 @@ public:
         m_playing = false;
         m_playTime = 0.0f;
         m_initialised = false;
+#if defined(PIRATES_MODERN)
+        m_traceName[0] = '\0';
+        m_goldFile = false;
+#endif
 #if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
         m_headphoneDry = false;
 #endif
@@ -328,6 +332,12 @@ public:
     bool m_playing;
     bool m_paused;
     float m_playTime;  // the audio system's time Play last ran (GetPriority)
+#if defined(PIRATES_MODERN)
+    char m_traceName[96];  // the file Open was given, for music-trace.log
+    bool m_goldFile;       // Open was redirected to a Gold Music file
+    float GetTraceMixVolume() { return GetMixVolume(); }  // the volume the driver gets
+    int GetTraceChannel() { return m_params.script != NULL ? m_params.script->soundType : -1; }
+#endif
 
 private:
     // The driver's type and handle of the sound: its stream or its sample (AudioDriver::Open).
@@ -520,6 +530,9 @@ public:
         m_volume = 1.0f;
         m_taperEnd = 0.0f;
         m_taperVolume = 1.0f;
+#if defined(PIRATES_MODERN)
+        m_goldMuted = false;
+#endif
     }
 
     // Plays a 2D script as the music, cross-fading from the track playing over fadeTime seconds (split between the
@@ -563,6 +576,9 @@ public:
     float m_volume;
     float m_taperEnd;     // the audio system's time until which the music stays lowered
     float m_taperVolume;  // the level while it is lowered
+#if defined(PIRATES_MODERN)
+    bool m_goldMuted;  // silenced under a Gold one-off tune (Update)
+#endif
 };
 
 // One sound scape playing: its sound, the scripts still to come (-1 when done) and where it plays.

@@ -3,7 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "audio/AudioScripts.h"
 #include "audio/AudioSystem.h"
+#include "audio/GoldMusic.h"
 #include "core/AssetIndex.h"
 #include "core/FileStream.h"
 #include "core/MathUtil.h"
@@ -233,7 +235,13 @@ void SoundGroup::FadeOut(float time) {
 
 void SoundGroup::SetVolume(float volume) {
     m_volume = volume;
+#ifdef PIRATES_BUGFIX
+    // m_level is the fade's factor on top of m_volume (Update applies m_level * m_volume every frame): starting it
+    // at the volume played every bed at volume squared once the first update ran (an 80% bed at 64%).
+    m_level = 1.0f;
+#else
     m_level = volume;
+#endif
     float soundVolume = 1.0f;
     for (std::vector<Sound2D*>::iterator it2D = m_sounds2D.begin(); it2D != m_sounds2D.end(); ++it2D) {
         (*it2D)->GetVolume(&soundVolume);
@@ -292,7 +300,7 @@ void SharedSoundData::Destroy() {
 }
 
 // The name of the sound file being looked for or loaded (MakeSoundFileName, the loaders).
-static char s_soundFileName[128];
+static char s_soundFileName[512];
 
 const char* MakeSoundFileName(const char* name, const char* extension, int variant) {
     char suffix[16];
@@ -313,7 +321,10 @@ bool SharedSoundData::Init(int soundId, int loadType, int variant, const char* n
     if (!GetAudioSystem().IsInitialised()) {
         return false;
     }
-    char fileName[256];
+    char fileName[512];
+#if defined(PIRATES_MODERN)
+    bool goldFile = false;
+#endif
     if (name == NULL) {
         memory.soundId = soundId;
         memory.unloadPending = false;
@@ -323,6 +334,17 @@ bool SharedSoundData::Init(int soundId, int loadType, int variant, const char* n
         memory.data[0] = NULL;
         SetMemory(&memory);
         strcpy(fileName, g_audioSystem.GetSoundDefine(m_memory.soundId)->filename);
+#if defined(PIRATES_MODERN)
+        // The redirect Sound2D::Open made, so the data and the sound that asked for it agree on the file. Streamed
+        // loads only: a memory load of the same cue (a context preload) must stay the 2004 .wav, since
+        // LoadSoundVariants cannot open a Gold path.
+        const char* goldName =
+            loadType == SLT_Streamed ? GoldMusicResolveFilename(m_memory.soundId, fileName, false) : fileName;
+        goldFile = goldName != fileName;
+        if (goldFile) {
+            snprintf(fileName, sizeof(fileName), "%s", goldName);
+        }
+#endif
     } else {
         strcpy(fileName, name);
     }
@@ -338,6 +360,27 @@ bool SharedSoundData::Init(int soundId, int loadType, int variant, const char* n
         // Streamed sets are numbered by file, not by slot, and none starts above -000, so the fix for sets that do
         // (CountSoundVariants, LoadSoundVariants) does not apply here.
         AssetStream stream;
+#if defined(PIRATES_MODERN)
+        // A Gold file is a full path outside the asset index; MakeSoundFileName would add a variant suffix and
+        // extension, so it is opened as given.
+        if (goldFile) {
+            if (strlen(fileName) >= sizeof(s_soundFileName)) {
+                GoldMusicTraceStream("stream-toolong", fileName, 0);
+                return false;
+            }
+            variant = 0;
+            strcpy(s_soundFileName, fileName);
+            stream.Open(s_soundFileName, FM_Read, FF_None, FILE_STREAM_BUFFER_SIZE);
+            m_memory.size[variant] = stream.GetLength();
+            stream.Close();
+            if (!g_audioSystem.OpenStream(this, s_soundFileName, variant)) {
+                GoldMusicTraceStream("stream-openfail", s_soundFileName, (int)m_memory.size[variant]);
+                return AudioError("Could not load 2D stream.");
+            }
+            GoldMusicTraceStream("stream-ok", s_soundFileName, (int)m_memory.size[variant]);
+            break;
+        }
+#endif
         if (variant == -2) {
             variant = RandomBelow(&g_audioRandomSeed, CountSoundVariants(fileName));
         } else if (variant == -1) {

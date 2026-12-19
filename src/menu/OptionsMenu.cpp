@@ -16,6 +16,7 @@
 #include "audio/AudioScripts.h"
 #include "audio/AudioSystem.h"
 #include "audio/GameAudio.h"
+#include "audio/GoldMusic.h"
 #include "core/Angles.h"
 #include "core/String.h"
 #include "core/TextFormat.h"
@@ -187,6 +188,9 @@ static __forceinline bool IsOptionRowShown(int row)
 #if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
     case OPT_HeadphoneAudio:
         return MilesHeadphoneAudioAvailable();
+    case OPT_GoldMusic:
+        // Always: with no [GoldMusic] files mapped the choice has nothing to switch to (audio/GoldMusic.h).
+        return true;
 #endif
     case OPT_ControllerLayout:
     case OPT_DeadZone:
@@ -513,6 +517,9 @@ void SetOptionLabel(int row)
     case OPT_HeadphoneAudio:
         g_textFormatter.SetText("3D Headphone Audio");
         break;
+    case OPT_GoldMusic:
+        g_textFormatter.SetText("Soundtrack");
+        break;
 #endif
     case OPT_ExitAudioSettings:
         g_textFormatter.SetText("Exit Audio Settings");
@@ -769,6 +776,10 @@ void DrawOptionValue(int row, NiPointer<FxWidget>* widgets, int x, int y)
 #if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
     } else if (row == OPT_HeadphoneAudio) {
         g_textFormatter.SetText(GetHeadphoneAudioName(g_headphoneAudio));
+        g_hudTextSize = 100;
+        DrawHudText(NULL, g_strBuffer, x, y, 100, 0xffffffff, HUD_ALIGN_LEFT, -1, 0);
+    } else if (row == OPT_GoldMusic) {
+        g_textFormatter.SetText(GetGoldMusicName(g_goldMusic));
         g_hudTextSize = 100;
         DrawHudText(NULL, g_strBuffer, x, y, 100, 0xffffffff, HUD_ALIGN_LEFT, -1, 0);
 #endif
@@ -1870,6 +1881,13 @@ void RunOptionsPage(bool filesEnabled)
                            NULL, NULL, -1, 0, 0);
             g_headphoneAudio = NextHeadphoneAudio(g_headphoneAudio);
             SetPauseMenuWidgetsHidden(g_pPauseMenu, false);
+            break;
+        case INPUT_KEY_REGION + OPT_GoldMusic:
+            // The other soundtrack, heard now: the music channel is re-armed with the choice (audio/GoldMusic.h), and
+            // the value is written to Config.ini when the page closes.
+            PlayMenuSound(MNS_CheckBoxClick);
+            g_goldMusic = NextGoldMusic(g_goldMusic);
+            GoldMusicApplyLive();
             break;
 #endif
         case INPUT_KEY_REGION + OPT_FrameRateLimit: {

@@ -7,6 +7,9 @@
 #include "audio/AudioManager.h"
 #include "audio/AudioScripts.h"
 #include "audio/GameAudio.h"
+#if defined(PIRATES_MODERN)
+#include "audio/GoldMusic.h"
+#endif
 #include "core/Angles.h"
 #include "core/FileStream.h"
 #include "core/FrameTime.h"
@@ -363,6 +366,11 @@ double SailingGameTickClock()
 void PlayCareer(int quickStart)
 {
     WaitCursor waitCursor;
+#if defined(PIRATES_MODERN)
+    // Gold Music's title runs from the splash through the menus; every way into play (new career, Load Game, quick
+    // start) comes through here, so this is where it fades and the town cue becomes the town's again.
+    GoldMusicEndTitlePhase();
+#endif
     g_bSeaMusicPending = 0;
     ReturnToSailingScreen(false);
     FlushInput();

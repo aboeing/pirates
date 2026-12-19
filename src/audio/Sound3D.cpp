@@ -7,6 +7,9 @@
 #include "audio/AudioScripts.h"
 #endif
 #include "audio/AudioSystem.h"
+#if defined(PIRATES_MODERN)
+#include "audio/GoldMusic.h"
+#endif
 #include "audio/SharedSoundData.h"
 #include "core/MathUtil.h"
 #include "game/GameGlobals.h"
@@ -369,6 +372,9 @@ bool Sound3D::Open(const char* name) {
     }
     m_data = g_audioSystem.AcquireSoundData(m_params.soundId, &m_params.variant);
     if (m_data == NULL) {
+#if defined(PIRATES_MODERN)
+        GoldMusicLog("s3d-fail", "why=nodata id=%d file=%s variant=%d", m_params.soundId, fileName, m_params.variant);
+#endif
         return false;
     }
     if (m_data->IsStreamed()) {
@@ -378,8 +384,17 @@ bool Sound3D::Open(const char* name) {
         m_params.streamed = false;
     }
     if (!m_params.streamed && !OpenSample()) {
+#if defined(PIRATES_MODERN)
+        GoldMusicLog("s3d-fail", "why=sample id=%d file=%s variant=%d", m_params.soundId, fileName, m_params.variant);
+#endif
         return false;
     }
+#if defined(PIRATES_MODERN) && (defined(PIRATES_LINUX) || defined(PIRATES_MACOS))
+    // For audio-levels.log; a stream is named by the mixer when it opens.
+    if (!m_params.streamed) {
+        g_audioSystem.m_driver->SetDebugName(GetDriverType(), GetDriverHandle(), fileName);
+    }
+#endif
     Sound3DSettings& settings = m_params.settings;
     g_audioSystem.m_driver->GetPlaybackRate(GetDriverType(), GetDriverHandle(), &settings.baseRate);
     g_audioSystem.AddSound3D(this);

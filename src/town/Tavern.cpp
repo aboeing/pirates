@@ -6,6 +6,9 @@
 #include "audio/AudioManager.h"
 #include "audio/AudioQueue.h"
 #include "audio/GameAudio.h"
+#if defined(PIRATES_MODERN)
+#include "audio/GoldMusic.h"
+#endif
 #include "audio/TownSounds.h"
 #include "battle/BattleShipMotion.h"
 #include "core/String.h"
@@ -816,6 +819,10 @@ void VisitTavern(int cityIndex)
             bool waitedForKey = false;
             int shipToShow = -1;
             SetTavernLighting(TAVERN_LIGHTS_BARMAID);
+#if defined(PIRATES_MODERN)
+            // Ended below, after her exit scene.
+            GoldMusicSetContext(GOLD_CTX_TavernBarmaid);
+#endif
             CityStats& stats = g_cityStats[cityIndex];
             if (stats.flags & CF_HasAnnoyingCaptainInTavern) {
                 PlayTownSceneAnimation(TAVERN_ANIM_CAPTAIN_GREET);
@@ -852,7 +859,14 @@ void VisitTavern(int cityIndex)
                     } else {
                         PushScreenState(g_screenId & ~s_tavernDuelScreenHidden);
                     }
+#if defined(PIRATES_MODERN)
+                    GoldMusicHoldNext(S2D_Carib_Town_Tavern_Music);  // back to the tavern tune from before the duel
+                    // Gold also restarts the tavern's background noise; the 2004 game restarts only the music.
+                    StartTavernSounds(nation, musicNation, true, g_goldMusic != 0);
+                    GoldMusicRestoreContexts();  // StopTavernSounds above cleared the barmaid's context
+#else
                     StartTavernSounds(nation, musicNation, true, false);
+#endif
                     if (outcome.wonLost != DO_Won) {
                         goto leaveTavern;
                     }
@@ -1151,6 +1165,9 @@ void VisitTavern(int cityIndex)
             }
             StopDialogSounds();
             g_sceneEndsBoxWait = SCENE_BOX_WAIT_NONE;
+#if defined(PIRATES_MODERN)
+            GoldMusicEndContext(GOLD_CTX_TavernBarmaid, true);  // the tavern's own theme again, from the top
+#endif
         }
 
         if (command == TC_Person + TS_Recruits) {

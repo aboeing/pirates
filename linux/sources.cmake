@@ -563,6 +563,7 @@ set(GAME_SOURCES
   src/pedia/PediaNavigation.cpp
   src/pedia/PediaScreen.cpp
   src/audio/AudioDefines.cpp
+  src/audio/GoldMusic.cpp
   src/audio/AudioControl.cpp
   src/audio/SceneSounds.cpp
   src/audio/LandBattleSounds.cpp

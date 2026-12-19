@@ -46,6 +46,8 @@ enum eOptionRow {
 #if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
     OPT_HeadphoneAudio,       // audio/AudioDriver.h's g_headphoneAudio, a choice; the next start. Shown only where
                               // the audio has a 3D back end (MilesHeadphoneAudioAvailable)
+    OPT_GoldMusic,            // audio/GoldMusic.h's g_goldMusic, a choice: the 2004 recordings or Gold's mp3s. Applies
+                              // at once (the music channel is re-armed); written to Config.ini when the page closes
 #endif
     OPT_ExitAudioSettings,
 #ifdef PIRATES_MODERN
