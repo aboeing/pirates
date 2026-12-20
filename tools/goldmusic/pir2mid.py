@@ -44,11 +44,11 @@ GMOCT = {0x02:-12,0x05:-12}
 GMR = {0x0f:23,0x1b:60,0x31:48,0x33:45,0x34:110,0x36:42,0x39:46,0x3b:24,0x3c:46,0x40:32,0x49:73,0x4d:75,
        0x53:71,0x56:70,0x5c:60,0x5e:57,0x6b:70,0x6d:78}
 LEN = collections.defaultdict(lambda: 2)
-LEN.update({0xBF:3,0xF3:3,0xF9:1,0xFA:3,0xFB:3,0xFC:3,0xFD:1,0xE5:2,0xE6:2})
-for _o in range(0xC2, 0xCD): LEN[_o] = 3
-for _o in range(0xCD, 0xD5): LEN[_o] = 5
+LEN.update({0xBF:3,0xC2:4,0xC4:3,0xF3:3,0xF9:1,0xFA:3,0xFB:3,0xFC:3,0xFD:1,0xE5:2,0xE6:2,0xEB:4,0xEF:3})
+for _o in range(0xC5, 0xD5): LEN[_o] = 5          # C5-CC compare + call, CD-D4 compare + goto
 for _o in range(0xD5, 0xE5): LEN[_o] = 3
 for _o in (0xE7, 0xE8, 0xE9): LEN[_o] = 3
+# variable length: EA x n [n] = n+4, EC n [n] = n+3, ED n [n] (+dur on Roland) = n+3  (handled in voice_gen)
 
 class Driver:
     def __init__(self, path):
@@ -121,10 +121,12 @@ def voice_gen(D, p, V, passes, roland=False):
             if dur == 0: return
             yield from ticks(t, dur); t += dur; i += 2; continue
         a1 = D[i+1]; w = a1 | D[i+2] << 8
-        if b == 0xED and roland:                 # ED x y pitch dur: special (glide?) note, consumes dur ticks
-            dur = D[i+4]; yield t, ('note', D[i+3], dur, tr)
+        if b == 0xED and roland:                 # ED n p1..pn dur: a chord of n notes (Roland)
+            n = a1; ps = D[i+2:i+2+n]; dur = D[i+2+n]
+            for q in ps[:-1]: yield t, ('xnote', q, dur, tr)
+            yield t, ('note', ps[-1], dur, tr)
             if dur == 0: return
-            yield from ticks(t, dur); t += dur; i += 5; continue
+            yield from ticks(t, dur); t += dur; i += n + 3; continue
         if 0xCD <= b <= 0xD4:
             x, y = a1, D[i+2]; tgt = D[i+3] | D[i+4] << 8; A = V[x]
             if b <= 0xD0: B = V[y]; c = {0xCD:B<A, 0xCE:B>A, 0xCF:B!=A, 0xD0:B==A}[b]
@@ -141,6 +143,7 @@ def voice_gen(D, p, V, passes, roland=False):
         if b in (0xE7, 0xE8): V[a1] = V[D[i+2]]; i += 3; continue
         if b == 0xE9: V[a1] = D[i+2]; i += 3; continue
         if b == 0xEA: i += D[i+2] + 4; continue
+        if b == 0xEC or (b == 0xED and not roland): i += a1 + 3; continue
         if b == 0xFF:
             if c1a == 0:
                 if a1 == 0: i += 2; r12 = i; continue
@@ -162,10 +165,14 @@ def voice_gen(D, p, V, passes, roland=False):
         if b == 0xFA: r18 = i+3; i = w; continue
         if b == 0xFB: i = w; continue
         if b == 0xFC: i = base = r12 = r14 = w; continue
-        if b == 0xFD:
+        if b == 0xFD:                            # restart at the track start
             restarts += 1
             if restarts >= passes: yield t, ('note', 0, 0, tr); return
-            i = r12 = r14 = base; continue
+            i = r12 = r14 = base
+            if not roland:                       # AdLib also resets the voice (Roland keeps everything)
+                c1a = c1c = 0; vol = step = cnt = 0
+                yield t, ('set', 0xFD, b'')
+            continue
         if b == 0xEE: tr = a1-256 if a1 > 127 else a1
         if b == 0xF1: vol = a1; yield t, ('vol', vol)
         if b == 0xF3: rate = a1; step = D[i+2]; cnt = 1
@@ -210,6 +217,10 @@ def write_midi(path, voices, ppq, name, vmap, octaves=True, poff=18, mix=None, r
         cruns = dict(mx[2]) if mx and len(mx) > 2 else {}; coff = 0; vk = 0; fbshift = 0
         if reverb is not None: e.append((0, 1, bytes([0xB0 | c, 91, reverb])))
         e.append((0, 0, b'\xff\x03' + vlq(len(f'voice {vi}')) + f'voice {vi}'.encode()))
+        gate = relfix = 0; held = None          # held = [note, off_tick, tie] of the sounding note
+        def close(at):
+            nonlocal held
+            if held: e.append((min(held[1], at), 0, bytes([0x80 | c, held[0], 0]))); held = None
         for t, ev in evs:
             if ev[0] == 'vol':
                 coff = cruns.get(vk, coff); vk += 1
@@ -221,12 +232,32 @@ def write_midi(path, voices, ppq, name, vmap, octaves=True, poff=18, mix=None, r
                     fbshift = GMOCT.get(args[0], 0) if (poff and octaves) else 0
                 elif op == 0xF0 and args and not pans: e.append((t, 1, bytes([0xB0 | c, 10, min(127, args[0])])))
                 elif op == 0xF4 and args: vel = max(1, min(127, args[0]))
+                elif op == 0xF7 and args: gate = args[0]; relfix = 0
+                elif op == 0xF6 and args: relfix = args[0]; gate = 0
+                elif op == 0xFD: vel = 1; gate = 0
+            elif ev[0] == 'xnote':                  # extra chord notes (ED): same length rule
+                if ev[1] and ev[2]:
+                    n = max(0, min(127, ev[1] + poff + ev[3] + shift + fbshift))
+                    rel = relfix if relfix else (ev[2] - gate) & 0xFF
+                    e.append((t, 2, bytes([0x90 | c, n, max(1, min(127, vel + voff))])))
+                    e.append((t + (ev[2] if rel == 0 or rel > ev[2] else rel), 0, bytes([0x80 | c, n, 0])))
+            elif ev[0] == 'note' and not (ev[1] and ev[2]):
+                close(t)                         # a rest or the end releases the note
             elif ev[1] and ev[2]:
                 if ni in progs: e.append((t, 1, bytes([0xC0 | c, progs[ni]])))
                 if ni in pans: e.append((t, 1, bytes([0xB0 | c, 10, pans[ni]])))
                 voff = vruns.get(ni, voff); ni += 1
                 n = max(0, min(127, ev[1] + poff + ev[3] + shift + fbshift))
-                e.append((t, 2, bytes([0x90 | c, n, max(1, min(127, vel + voff))]))); e.append((t + ev[2], 0, bytes([0x80 | c, n, 0])))
+                rel = relfix if relfix else (ev[2] - gate) & 0xFF   # ticks until key-off
+                tie = rel == 0 or rel > ev[2]
+                off = t + (ev[2] if tie else rel)
+                if held and held[2] and held[0] == n and (tie or poff):   # same pitch while the key is held: no new strike
+                                                             # (Roland also needs the new note tied; AdLib never re-strikes a held key)
+                    held = [n, off, tie]; continue
+                close(t)
+                e.append((t, 2, bytes([0x90 | c, n, max(1, min(127, vel + voff))])))
+                held = [n, off, tie]
+        close(1 << 30)
         chunks.append(trk(e))
     open(path, 'wb').write(b'MThd' + struct.pack('>IHHH', 6, 1, len(chunks), ppq) + b''.join(chunks))
 

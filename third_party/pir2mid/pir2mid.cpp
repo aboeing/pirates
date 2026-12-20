@@ -223,12 +223,12 @@ struct Driver {
         else table = w(find({0xBE}, code, cend) + 1);          // mov si, TABLE        (AdLib)
         D = img.data() + dseg; dsize = img.size() - dseg;
         for (int i = 0; i < 256; i++) len[i] = 2;
-        int L3[] = {0xBF, 0xF3, 0xFA, 0xFB, 0xFC, 0xE7, 0xE8, 0xE9};
+        int L3[] = {0xBF, 0xC4, 0xF3, 0xFA, 0xFB, 0xFC, 0xE7, 0xE8, 0xE9, 0xEF};
         for (int o : L3) len[o] = 3;
-        len[0xF9] = 1; len[0xFD] = 1; len[0xE5] = 2; len[0xE6] = 2;
-        for (int o = 0xC2; o < 0xCD; o++) len[o] = 3;
-        for (int o = 0xCD; o < 0xD5; o++) len[o] = 5;
+        len[0xF9] = 1; len[0xFD] = 1; len[0xE5] = 2; len[0xE6] = 2; len[0xC2] = 4; len[0xEB] = 4;
+        for (int o = 0xC5; o < 0xD5; o++) len[o] = 5;          // C5-CC compare + call, CD-D4 compare + goto
         for (int o = 0xD5; o < 0xE5; o++) len[o] = 3;
+        // variable length: EA x n [n] = n+4, EC n [n] = n+3, ED n [n] (+dur on Roland) = n+3
         if (roland) len[0xF5] = 4;                              // Roland F5 takes 3 operand bytes
         return true;
     }
@@ -275,7 +275,7 @@ struct Driver {
 };
 
 // ------------------------------------------------------------------ events
-enum { EV_NOTE, EV_SET, EV_VOL };
+enum { EV_NOTE, EV_SET, EV_VOL, EV_XNOTE };   // XNOTE: extra note of a Roland ED chord
 struct Event {
     int t, kind;
     int a = 0, b = 0, c = 0;   // NOTE: pitch, dur, transpose   SET: op   VOL: value
@@ -314,8 +314,12 @@ struct Voice {
             int b = D[i];
             if (b <= 0xBD) { int dur = D[i + 1]; i += 2; note(out, b, dur); return !done || true; }
             int a1 = D[i + 1], w = a1 | D[i + 2] << 8;
-            if (b == 0xED && drv->roland) {                 // ED x y pitch dur: special (glide?) note
-                int p = D[i + 3], dur = D[i + 4]; i += 5; note(out, p, dur); return true;
+            if (b == 0xED && drv->roland) {                 // ED n p1..pn dur: a chord of n notes
+                int n = a1, dur = D[i + 2 + n];
+                for (int q = 0; q + 1 < n; q++) {
+                    Event e; e.t = t; e.kind = EV_XNOTE; e.a = D[i + 2 + q]; e.b = dur; e.c = tr; out.push_back(e);
+                }
+                int p = D[i + 1 + n]; i += n + 3; note(out, p, dur); return true;
             }
             if (b >= 0xCD && b <= 0xD4) {                   // compare and jump
                 int x = a1, y = D[i + 2], tgt = D[i + 3] | D[i + 4] << 8, A = V[x], B; bool c;
@@ -342,6 +346,7 @@ struct Voice {
             if (b == 0xE7 || b == 0xE8) { V[a1] = V[D[i + 2]]; i += 3; continue; }
             if (b == 0xE9) { V[a1] = D[i + 2]; i += 3; continue; }
             if (b == 0xEA) { i += D[i + 2] + 4; continue; }
+            if (b == 0xEC || (b == 0xED && !drv->roland)) { i += a1 + 3; continue; }
             if (b == 0xFF) {                                // repeat, inner level
                 if (c1a == 0) {
                     if (a1 == 0) { i += 2; r12 = i; continue; }
@@ -362,9 +367,14 @@ struct Voice {
             if (b == 0xFA) { r18 = i + 3; i = w; continue; }
             if (b == 0xFB) { i = w; continue; }
             if (b == 0xFC) { i = base = r12 = r14 = w; continue; }
-            if (b == 0xFD) {
+            if (b == 0xFD) {                                // restart at the track start
                 if (++restarts >= passes) { note(out, 0, 0); return true; }
-                i = r12 = r14 = base; continue;
+                i = r12 = r14 = base;
+                if (!drv->roland) {                         // AdLib also resets the voice state
+                    c1a = c1c = 0; vol = step = cnt = 0;
+                    Event e; e.t = t; e.kind = EV_SET; e.a = 0xFD; out.push_back(e);
+                }
+                continue;
             }
             if (b == 0xEE) tr = a1 > 127 ? a1 - 256 : a1;
             if (b == 0xF1) { vol = a1; Event e; e.t = t; e.kind = EV_VOL; e.a = vol; out.push_back(e); }
@@ -445,6 +455,11 @@ static Bytes build_midi(const std::vector<std::pair<int, std::vector<Event>>> &v
         if (mx) { for (auto &p : mx->vel) vruns[p.first] = p.second; for (auto &p : mx->pan) pans[p.first] = p.second;
                   for (auto &p : mx->cc7) cruns[p.first] = p.second; }
         int ni = 0, voff = 0, coff = 0, vk = 0, fbshift = 0;
+        int gate = 0, relfix = 0;                             // F7 gate, F6 fixed release
+        bool held = false, htie = false; int hnote = 0, hoff = 0; // the sounding note
+        auto close = [&](int at) {
+            if (held) { e.push_back({std::min(hoff, at), 0, {(uint8_t)(0x80 | c), (uint8_t)hnote, 0}}); held = false; }
+        };
         if (o.reverb >= 0) e.push_back({0, 1, {(uint8_t)(0xB0 | c), 91, (uint8_t)o.reverb}});
         e.push_back({0, 0, text("voice " + std::to_string(vi))});
         for (auto &ev : evs) {
@@ -462,15 +477,35 @@ static Bytes build_midi(const std::vector<std::pair<int, std::vector<Event>>> &v
                 } else if (op == 0xF0 && has && pans.empty())
                     e.push_back({ev.t, 1, {(uint8_t)(0xB0 | c), 10, (uint8_t)std::min(127, (int)ev.args[0])}});
                 else if (op == 0xF4 && has) vel = clampi(ev.args[0], 1, 127);
-            } else if (ev.a && ev.b) {
+                else if (op == 0xF7 && has) { gate = ev.args[0]; relfix = 0; }
+                else if (op == 0xF6 && has) { relfix = ev.args[0]; gate = 0; }
+                else if (op == 0xFD) { vel = 1; gate = 0; }
+            } else if (ev.kind == EV_XNOTE) {                 // extra chord notes: same length rule
+                if (ev.a && ev.b) {
+                    int n = clampi(ev.a + poff + ev.c + shift + fbshift, 0, 127);
+                    int rel = relfix ? relfix : (ev.b - gate) & 0xFF;
+                    e.push_back({ev.t, 2, {(uint8_t)(0x90 | c), (uint8_t)n, (uint8_t)clampi(vel + voff, 1, 127)}});
+                    e.push_back({ev.t + ((rel == 0 || rel > ev.b) ? ev.b : rel), 0, {(uint8_t)(0x80 | c), (uint8_t)n, 0}});
+                }
+            } else if (!(ev.a && ev.b)) {
+                close(ev.t);                                  // a rest or the end releases the note
+            } else {
                 auto it = progs.find(ni); if (it != progs.end()) e.push_back({ev.t, 1, {(uint8_t)(0xC0 | c), (uint8_t)it->second}});
                 it = pans.find(ni); if (it != pans.end()) e.push_back({ev.t, 1, {(uint8_t)(0xB0 | c), 10, (uint8_t)it->second}});
                 it = vruns.find(ni); if (it != vruns.end()) voff = it->second; ni++;
                 int n = clampi(ev.a + poff + ev.c + shift + fbshift, 0, 127);
+                int rel = relfix ? relfix : (ev.b - gate) & 0xFF; // ticks until key-off
+                bool tie = rel == 0 || rel > ev.b;
+                int off = ev.t + (tie ? ev.b : rel);
+                if (held && htie && hnote == n && (tie || poff)) { // same pitch while held: no new strike
+                    hoff = off; htie = tie; continue;             // (Roland also needs the new note tied)
+                }
+                close(ev.t);
                 e.push_back({ev.t, 2, {(uint8_t)(0x90 | c), (uint8_t)n, (uint8_t)clampi(vel + voff, 1, 127)}});
-                e.push_back({ev.t + ev.b, 0, {(uint8_t)(0x80 | c), (uint8_t)n, 0}});
+                held = true; htie = tie; hnote = n; hoff = off;
             }
         }
+        close(1 << 30);
         chunks.push_back(track(e));
     }
     Bytes f = {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1, (uint8_t)(chunks.size() >> 8), (uint8_t)chunks.size(),
@@ -526,7 +561,6 @@ bool ConvertDriver(const uint8_t *data, size_t size, const Options &o, std::vect
 }
 
 }  // namespace pir2mid
-
 // ------------------------------------------------------------------ main
 #if defined(PIR2MID_MAIN)
 #include <filesystem>

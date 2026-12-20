@@ -8,7 +8,7 @@
              M U S I C   D R I V E R   F I L E   F O R M A T
                   ( A S O U N D . P I R  /  R S O U N D . P I R )
 
-                        Version 1.1 -- December 2026
+                        Version 1.2 -- December 2026
 
          Authors: Adrian Boeing with the help of Claude and Deepseek
 
@@ -23,7 +23,7 @@
    5. Track bytecode: notes
    6. Track bytecode: commands
    7. Running a song (the small VM)
-   8. Timing, pitch and volume
+   8. Timing, pitch, volume and note length
    9. Writing a MIDI file
   10. A worked example
   11. Appendix A: song list
@@ -174,12 +174,13 @@
 
    +--------+--------+
    | pitch  |  dur   |      pitch 00h  = rest
-   +--------+--------+      dur        = length in ticks (1/60.8766 s)
+   +--------+--------+      dur        = ticks until the next item
                             dur   00h  = END of this voice
 
- One voice plays one note at a time; it sounds for "dur" ticks, then the
- next item is read.  There are no separate note-off events.  Chords are
- made from several voices.
+ One voice plays one note at a time.  The next item is read "dur" ticks
+ later; the note itself may be released earlier (F6/F7, section 8) or
+ tied into the next note.  Chords are made from several voices (and on
+ the Roland, by ED).
 
       MIDI note = pitch + 18 + transpose     (ASOUND)
       MIDI note = pitch      + transpose     (RSOUND)
@@ -202,17 +203,16 @@
   E6 x         2   var[x]++                                      (VM, 7.4)
   E9 x n       3   var[x] = n                                    (VM, 7.4)
 
-  ED x y p d   5   RSOUND only: a note, pitch p, duration d      note
-                   (a glide; x, y can be ignored)
+  ED n p.. d  n+3  RSOUND only: chord of n notes p1..pn, dur d  notes
   EE n         2   transpose following notes by n (signed)       --
   F0 n         2   pan, 00 = left, 7F = right                    CC 10
   F1 n         2   volume                                        CC 7
-  F2 n         2   envelope detail                               ignore
+  F2 n         2   detune (fine pitch, 40h = none)               ignore
   F3 r s       3   volume slide, see 8                           CC 7 ...
   F4 n         2   velocity of the following notes               velocity
   F5 a b c     4   RSOUND only: modulation                       ignore
-  F6 n         2   articulation                                  ignore
-  F7 n         2   articulation                                  ignore
+  F6 r         2   fixed release: notes sound r ticks            note-off
+  F7 g         2   gate: notes released g ticks early            note-off
   F8 n         2   instrument (Appendix C)                       program
 
   F9           1   return from call (no call active: no-op)      (VM, 7.2)
@@ -220,11 +220,14 @@
   FB lo hi     3   goto                                          (VM, 7.2)
   FC lo hi     3   goto, and make it the new track start         (VM, 7.2)
   FD           1   restart at the track start (endless songs)    (VM, 7.2)
+                   ASOUND also resets the voice (7.2)
   FE n         2   outer repeat                                  (VM, 7.3)
   FF n         2   inner repeat                                  (VM, 7.3)
 
- Lengths of other bytes, should you meet them: C2..CC = 3, CD..D4 = 5,
- D5..E4 = 3, E7, E8 = 3, all else 2.  The songs do not use them.
+ Lengths of other bytes, should you meet them (the songs do not use them):
+ C2 = 4, C4 = 3, C5..D4 = 5 (compare and call / compare and goto),
+ D5..E4 = 3, E7, E8 = 3, EA x n .. = n+4, EB = 4, EC n .. = n+3,
+ ED n .. (ASOUND) = n+3, EF = 3 (pan ramp), all else 2.
 
 ===============================================================================
  7. RUNNING A SONG (THE SMALL VM)
@@ -256,6 +259,8 @@
    FC lo hi   pos = start = loop_in = loop_out = lo hi
    FD         pos = loop_in = loop_out = start  (song loops forever;
                                                  stop after N passes)
+              ASOUND also clears: both repeat counters, volume, the
+              volume slide, velocity and gate.  RSOUND clears nothing.
 
  7.3 Repeats
 
@@ -373,6 +378,25 @@
 
           Example: F1 7E  F3 0B FF  = start at 126, then -1 every 11 ticks.
 
+ NOTE     F7 g sets a gate (and clears F6); F6 r sets a fixed release
+ LENGTH   (and clears F7).  For a note of "dur" ticks:
+
+              rel = relfix ? relfix : (uint8_t)(dur - gate);
+              if (rel != 0 && rel <= dur)
+                  release the note rel ticks after it starts;
+              else                                  /* rel 0 or > dur */
+                  hold it: a TIE into the next item.
+
+          A held note ends at the next rest, at the end of the voice, or
+          when the next note has another pitch.  If the next note has the
+          SAME pitch, it is not struck again -- the held note goes on:
+
+              ASOUND: always (the FM key is still down)
+              RSOUND: only if the new note is itself held (rel 0 or > dur)
+
+          F7 FF is the usual way to write a tie.  F7 00 and F6 00 mean
+          full length (release exactly when the next item starts).
+
 ===============================================================================
  9. WRITING A MIDI FILE
 ===============================================================================
@@ -385,9 +409,10 @@
 
    bytecode              MIDI event(s)
    --------------------  ---------------------------------------------------
-   pitch dur  (pitch>0)  note-on (note, velocity) at t;  note-off at t+dur
+   pitch dur  (pitch>0)  note-on (note, velocity) at t; note-off at the
+                         release (section 8), or tied into the next note
    00 dur                nothing (time passes)
-   ED x y p d            as a note with pitch p, duration d
+   ED n p1..pn d         n notes at once, each like a normal note
    F1 v                  CC 7 = v
    F3 r s                CC 7 at every slide step (section 8)
    F0 n                  CC 10 = n
@@ -395,6 +420,8 @@
    F8 n                  program change (Appendix C)
    EE n                  add n to following notes
    everything else       nothing (runs in the VM, or is ignored)
+
+   F6 r / F7 g           note-off time and ties (section 8)
 
  A reverb send (CC 91) is not in the data; around 110 sounds right.
 
@@ -463,8 +490,10 @@
   track pointer bytes    B9 lo hi                8D 0E lo hi
                                                  (track 0 listed twice)
   MIDI note              pitch + 18              pitch
-  ED                     not used                5-byte note
+  ED                     not used                chord, n+3 bytes
   F5                     not used                4 bytes
+  FD                     resets the voice        just jumps
+  tie into same pitch    always                  only if new note held
   echo voices            yes                     no
   tavern variants        3                       4
   instrument numbers     driver's own patches    MT-32 patches
@@ -504,11 +533,32 @@
  Shared numbers: AdLib 04 is sometimes a trombone (57), 05 sometimes a
  pan flute (75), 09/0B and Roland 39/3C sometimes a nylon guitar (24).
 
+   The ASOUND instruments themselves (for an FM renderer) are a table at
+   DS:0050, 44 bytes per instrument, F8 n -> DS:0050 + 44*n:
+
+   struct AdlOperator {        /* 22 bytes; modulator first, carrier next */
+       uint8_t attack, decay, sustain, release;   /* 0-15               */
+       uint8_t eg_type, ksr;                      /* 0/1                */
+       uint8_t level;                             /* 0-63, 63 = loudest */
+       uint8_t ksl, waveform, multiplier;
+       uint8_t feedback;                          /* 0-7                */
+       uint8_t am, vibrato;                       /* 0/1                */
+       uint8_t connection;                        /* 0 = additive       */
+       uint8_t percussion;                        /* countdown, 0 = off */
+       uint8_t noise[7];                          /* percussion noise   */
+   };
+   struct AdlInstrument { struct AdlOperator mod, car; };
+
+   OPL registers per operator:  20h = mul | ksr<<4 | eg<<5 | vib<<6 | am<<7,
+   40h = ksl<<6 | (63 - level), 60h = attack<<4 | decay,
+   80h = sustain<<4 | release, E0h = waveform;
+   C0h (channel) = feedback<<1 | (connection from the carrier block).
+
 ===============================================================================
  14. APPENDIX D: UNKNOWNS
 ===============================================================================
 
-  - Exact meaning of BE, BF, C1, F2, F5, F6, F7.  None of them changes
+  - Exact meaning of the globals BE, BF and C1.  None of them changes
     which notes play, when, or how loud.
   - The AdLib volume slide is assumed to behave like the Roland one (same
     command, same parameters).
